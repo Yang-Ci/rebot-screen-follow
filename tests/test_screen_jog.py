@@ -60,6 +60,52 @@ class ScreenJogTests(unittest.TestCase):
             self.robot.joint_vel_cmd.assert_not_called()
             self.tick(0)
 
+    def test_second_press_restores_original_command_after_tracking_and_pause(self):
+        self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-90., 90.])
+        self.robot.set_screen_j6.side_effect = lambda angle: self.q.__setitem__(5, angle)
+        self.q[5] = np.deg2rad(-1.486)
+        original = self.q[5]
+        for _ in range(1150):
+            self.tick(2)
+        self.assertEqual(self.screen.roll.mode, 'roll_done')
+        self.assertIn('再按 1 返回', self.screen.roll.message)
+        self.tick(0)
+        self.q[5] = np.deg2rad(79.)  # Following moved J6 after rotation.
+        self.tick(0, hold=True)
+        self.move(2)
+        self.assertEqual(self.screen.roll.target, original)
+        self.assertIn('返回', self.screen.roll.message)
+        self.tick(0)  # Interrupt the return and retry.
+        for _ in range(1150):
+            self.tick(2)
+        self.assertEqual(self.screen.roll.mode, 'roll_done')
+        self.assertEqual(self.q[5], original)
+        self.assertIsNone(self.screen.roll.origin)
+        self.tick(0)
+        self.q[5] = np.deg2rad(5.)
+        self.tick(2)
+        self.assertAlmostEqual(np.degrees(self.screen.roll.target), -85.)
+
+    def test_interrupted_turn_at_zero_restores_zero_and_rechecks_limits(self):
+        self.robot.set_screen_j6.side_effect = lambda angle: self.q.__setitem__(5, angle)
+        for _ in range(500):
+            self.tick(2)
+        self.tick(0, hold=True)
+        self.assertGreater(self.q[5], 0.)
+        self.assertEqual(self.screen.roll.origin, 0.)
+        self.assertIsNone(ScreenFollow(8).roll.origin)
+        self.robot.q_min[5] = .01
+        self.robot.set_screen_j6.reset_mock()
+        self.tick(2)
+        self.assertEqual(self.screen.roll.mode, 'roll_limit')
+        self.robot.set_screen_j6.assert_not_called()
+        self.tick(0)
+        self.robot.q_min[5] = -2.
+        for _ in range(700):
+            self.tick(2)
+        self.assertEqual(self.screen.roll.mode, 'roll_done')
+        self.assertEqual(self.q[5], 0.)
+
     def test_roll_checks_actual_and_cancels_on_hold(self):
         self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-80., 80.])
         self.q[5] = np.deg2rad(11.)

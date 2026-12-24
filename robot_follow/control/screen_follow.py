@@ -18,10 +18,11 @@ class ScreenFollow:
         self.trigger = math.radians(trigger_deg)
         self.holding = False
         self.translation = JogMotion()
+        self.roll = ScreenRoll()
         self.reset()
 
     def reset(self):
-        self.roll = ScreenRoll()
+        self.roll.reset_motion()
         self.jog = 0
         self.translation.reset()
         self._forget_track()

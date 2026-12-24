@@ -1,9 +1,15 @@
-"""One relative quarter turn of J6. Never clip a requested turn to a limit."""
+"""Alternate between a J6 quarter turn and the stored pre-turn command."""
 import math
 
 
 class ScreenRoll:
     def __init__(self):
+        self.origin = None
+        self.reset_motion()
+
+    def reset_motion(self):
+        # A key release or pause ends the motion, not the screen session.
+        self.returning = False
         self.mode = ''
         self.message = ''
         self.elapsed = 0.
@@ -25,32 +31,46 @@ class ScreenRoll:
         if abs(command - actual) > math.radians(3.):
             raise RuntimeError('J6 实测与指令相差超过 3°，旋转已停止')
         if not self.mode:
-            # The caller has latched the current command on all six axes.
-            # Require room for the full turn from both angles before moving.
-            for delta in (math.pi/2, -math.pi/2):
-                if all(lo <= q + delta <= hi for q in (command, actual)):
-                    break
+            self.returning = self.origin is not None
+            if self.returning:
+                # Face following may have moved J6 since the outward turn.
+                # Restore the absolute command, without accumulating offsets.
+                if not lo <= self.origin <= hi:
+                    return self._finish(robot, 'J6 旋转前角度已超出限位，未执行返回')
+                self.target = self.origin
             else:
-                return self._finish(robot, f'J6 当前 {math.degrees(actual):+.1f}°，'
-                                    f'限位 {math.degrees(lo):g}° 至 {math.degrees(hi):g}°，'
-                                    '无法完整旋转 90°，未执行')
-            self.start, self.delta = command, delta
-            self.target = command + delta
-            self.duration = 1.875 * abs(delta) / min(max_speed, math.radians(15.))
+                for delta in (math.pi/2, -math.pi/2):
+                    if all(lo <= q + delta <= hi for q in (command, actual)):
+                        self.target = command + delta
+                        break
+                else:
+                    return self._finish(robot, f'J6 当前 {math.degrees(actual):+.1f}°，'
+                                        f'限位 {math.degrees(lo):g}° 至 {math.degrees(hi):g}°，'
+                                        '无法完整旋转 90°，未执行')
+            self.start, self.delta = command, self.target - command
+            self.duration = max(.5, 1.875 * abs(self.delta) / min(max_speed, math.radians(15.)))
             self.mode = 'rolling'
-            self.message = f'J6 旋转至 {math.degrees(self.target):+.1f}° · 再按 1 中止'
+            action = '返回' if self.returning else '旋转至'
+            self.message = f'J6 {action} {math.degrees(self.target):+.1f}° · 再按 1 中止'
             return 0.
 
         # Advance only on live servo ticks. Never catch up after a stalled loop.
         self.elapsed += min(dt, .03)
         u = min(1., self.elapsed / self.duration)
         progress = u**3 * (10. + u * (-15. + 6.*u))
-        robot.set_screen_j6(self.start + self.delta * min(1., progress))
+        robot.set_screen_j6(self.target if u == 1. else self.start + self.delta * min(1., progress))
+        if self.origin is None:
+            self.origin = self.start
         if u == 1.:
             if abs(command-self.target) <= math.radians(.05) and abs(actual-self.target) <= math.radians(1.):
                 self.settled += min(dt, .03)
                 if self.settled >= .15:
-                    return self._finish(robot, 'J6 已完成 90° 旋转', 'roll_done')
+                    if self.returning:
+                        self.origin = None
+                        message = f'J6 已返回旋转前的 {math.degrees(self.target):+.1f}°'
+                    else:
+                        message = f'J6 已转 90° · 再按 1 返回 {math.degrees(self.origin):+.1f}°'
+                    return self._finish(robot, message, 'roll_done')
             else:
                 self.settled = 0.
             if self.elapsed > self.duration + 1.:
