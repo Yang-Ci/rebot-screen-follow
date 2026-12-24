@@ -190,6 +190,8 @@ class Handler(SimpleHTTPRequestHandler):
                 result = controller.preview_stop()
             elif path == '/api/robot/screen-jog':
                 result = controller.screen_jog(body.get('direction'), body.get('started_at'), body.get('stamp'))
+            elif path == '/api/robot/screen-roll':
+                result = controller.screen_roll(body.get('begin'), body.get('started_at'), body.get('stamp'))
             elif path == '/api/robot/follow':
                 result = controller.follow(body.get('enabled'))
             elif path == '/api/robot/shutdown':

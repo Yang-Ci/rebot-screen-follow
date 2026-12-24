@@ -145,6 +145,40 @@ class RobotProcessTests(unittest.TestCase):
             self.assertEqual(jog.read(time.monotonic(), False), 0)
             self.assertEqual(jog.read(time.monotonic(), True), 0)
 
+    def test_j6_renewal_cannot_start_or_restart_an_expired_turn(self):
+        from robot_follow.runtime.screen_jog import ScreenJog
+        self.robot.start(screen_follow=True, gripper=False)
+        proc = self.robot.process
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        proc.stdin = os.fdopen(write_fd, 'wb')
+        self.addCleanup(proc.stdin.close)
+        self.robot.ready_path.write_text(str(proc.pid))
+        jog = ScreenJog(read_fd)
+        start = self.robot.started_at
+        stamp = int(time.time()*1000)
+        row = {'following': '1', 'fb_valid': '0'}
+        with mock.patch.object(self.robot.telemetry, 'latest', return_value=(row, .01)):
+            with self.assertRaises(RuntimeError):
+                self.robot.screen_roll(True, start, stamp)
+            row['fb_valid'] = '1'
+            with self.assertRaises(ValueError):
+                self.robot.screen_roll(1, start, stamp)
+            with self.assertRaises(RuntimeError):
+                self.robot.screen_roll(True, start-1, stamp)
+            self.robot.screen_roll(False, start, stamp)
+            self.assertEqual(jog.read(time.monotonic(), True), 0)
+            self.robot.screen_roll(True, start, stamp+1)
+            self.robot.screen_roll(False, start, stamp+2)
+            self.assertEqual(jog.read(time.monotonic(), True), 2)
+            self.assertEqual(jog.read(time.monotonic()+.21, True), 0)
+            self.robot.screen_roll(False, start, stamp+3)
+            self.assertEqual(jog.read(time.monotonic(), True), 0)
+            self.robot.screen_roll(True, start, stamp+4)
+            self.assertEqual(jog.read(time.monotonic(), False), 0)
+            self.robot.screen_roll(False, start, stamp+5)
+            self.assertEqual(jog.read(time.monotonic(), True), 0)
+
     def test_compliance_is_opt_in_and_disables_position_lock(self):
         with self.assertRaises(ValueError):
             self.robot.start(compliant_follow='true')

@@ -14,6 +14,26 @@ from robot_follow.runtime.cli import parse_args
 
 
 class ScreenTests(unittest.TestCase):
+    def test_roll_adapter_preserves_five_axes_and_rejects_jumps(self):
+        with patch.dict(sys.modules, {'pinocchio': Mock()}):
+            adapter = importlib.import_module('rebot_adapter').RebotAdapter
+        robot = object.__new__(adapter)
+        robot.io = NS(send_joint_positions_deg=Mock())
+        robot.six_axis = True
+        robot.q_min, robot.q_max = np.full(6, -1.), np.full(6, 1.)
+        robot._q_target = np.array([.3, .43, .5, -.05, -.08, .99])
+        original = robot._q_target.copy()
+        robot.set_screen_j6(.995)
+        np.testing.assert_allclose(robot.io.send_joint_positions_deg.call_args.args[0],
+                                   np.degrees([*original[:5], .995]))
+        for value in (1.001, .9, math.nan):
+            with self.assertRaises(RuntimeError):
+                robot.set_screen_j6(value)
+        robot.six_axis = False
+        with self.assertRaises(RuntimeError):
+            robot.set_screen_j6(.996)
+        robot.io.send_joint_positions_deg.assert_called_once()
+
     def test_face_projection_requires_in_frame_center_and_aligned_depth(self):
         detector = Mock()
         face = NS(location_data=NS(relative_bounding_box=NS(

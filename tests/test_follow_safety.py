@@ -311,6 +311,31 @@ class ServoSafetyIntegrationTests(unittest.TestCase):
         self.feedback.take_motor_fault.return_value = 'J3 驱动故障'
         self.wait_for(lambda: not self.control.following and 'J3' in self.status['error'])
 
+    def test_screen_roll_reports_limit_then_pause_cancels_motion(self):
+        rows = []
+        self.context.diag_recorder = types.SimpleNamespace(log=rows.append)
+        self.robot.set_screen_j6 = mock.Mock()
+        self.start_screen_worker()
+        self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-80., 80.])
+        self.commands.put(True)
+        self.wait_for(lambda: self.control.following)
+        self.context.screen_jog.read.return_value = 2
+        self.wait_for(lambda: rows and rows[-1]['motion_mode'] == 'roll_limit')
+        self.assertIn('无法完整旋转', rows[-1]['depth_source'])
+        self.robot.set_screen_j6.assert_not_called()
+        self.context.screen_jog.read.return_value = 0
+        self.wait_for(lambda: self.status['motion_mode'] == 'hold')
+        self.robot.q[5] = np.deg2rad(30.)
+        self.context.screen_jog.read.return_value = 2
+        self.wait_for(lambda: self.robot.set_screen_j6.called)
+        self.assertEqual(self.status['motion_mode'], 'rolling')
+        self.commands.put(False)
+        self.wait_for(lambda: self.status['motion_mode'] == 'paused')
+        sent = self.robot.set_screen_j6.call_count
+        time.sleep(.05)
+        self.assertEqual(self.robot.set_screen_j6.call_count, sent)
+        self.assertFalse(self.robot.commands)
+
     def test_screen_keys_without_face_and_jog_release(self):
         self.start_screen_worker()
         self.commands.put(True)

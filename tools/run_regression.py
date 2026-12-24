@@ -42,6 +42,7 @@ CHECKS = (
 EXTENDED_CHECKS = (
     Check('automatic calibration (fake devices)', ('tools/test_auto_calibrate_camera.py',)),
     Check('screen face timing', ('--test', 'tools/test_screen_timing.cjs'), executable='node'),
+    Check('screen keyboard shortcuts', ('--test', 'tools/test_screen_keys.cjs'), executable='node'),
     Check('browser gesture policy', ('--test', 'tools/test_webcam_control.cjs'), executable='node'),
 )
 

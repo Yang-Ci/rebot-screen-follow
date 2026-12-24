@@ -353,6 +353,7 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
                     context.control_status['error'] = str(exc)
                 print(f'[屏幕] 已暂停，{exc}', flush=True)
             mode = ('paused' if not following else 'waiting_feedback' if waiting_for_feedback
+                    else screen.roll.mode if screen.roll.mode
                     else screen.translation.mode if screen.translation.mode
                     else 'following' if speed and screen.started is not None
                     else 'braking' if speed else 'confirming' if screen.pending is not None else 'hold')
@@ -369,7 +370,9 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
                        obs_stale=int(stale_observation), obs_age_ms=age_ms, dt_s=dt,
                        fb_valid=int(table_feedback is not None), q_cmd_valid=1)
             row.update(frame_fields)
-            if screen.jog:
+            if screen.roll.mode:
+                row['depth_source'] = screen.roll.message
+            elif screen.jog:
                 row['depth_source'] = (f'{screen.translation.limit_reason}，已停止'
                                        if mode == 'jog_limit' else
                                        'W · 手动前进' if screen.jog > 0 else 'S · 手动后退')

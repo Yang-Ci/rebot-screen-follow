@@ -473,6 +473,15 @@ class RebotAdapter:
             q_deg.append(self._gripper_keep_deg())
         self.io.send_joint_positions_deg(q_deg)
 
+    def set_screen_j6(self, angle):
+        """Send one bounded trajectory sample using the existing SDK position ramp."""
+        if (not self.six_axis or not self.q_min[5] <= angle <= self.q_max[5]
+                or abs(angle - self._q_target[5]) > np.deg2rad(.5)):
+            raise RuntimeError('J6 旋转指令超限')
+        self._q_target[5] = angle
+        self._last_cmd_time = time.time()
+        self.io.send_joint_positions_deg(np.rad2deg(self._q_target).tolist())
+
     def _set_speeds(self, speeds):
         self.io.arm.set_max_speeds(speeds if self.six_axis else speeds + [GRIPPER_SPEED_DEG_S])
 

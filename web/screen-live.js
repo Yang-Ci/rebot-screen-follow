@@ -117,6 +117,7 @@ function update(){
   $('stop').disabled=!available || !active() || controller.stopping;
   const phase=state?.phase, following=current && state.following;
   const mode={following:'平滑转向',braking:'减速中',confirming:'确认偏移',hold:'圈内保持',
+    rolling:'J6 旋转中',roll_limit:'J6 旋转受限',roll_done:'J6 旋转完成',
     jog_forward:'W · 手动前进',jog_back:'S · 手动后退',jog_limit:'运动受限 · 保持'};
   $('status').textContent=!online?'连接中断':running&&!active()?'其他模式占用':!active()?
     (controller?.preview_running?'仅预览':'未使能'):controller.stopping||phase==='return'?'正在回零':
@@ -195,8 +196,8 @@ async function action(path,body={}){
 const stopJog=bindScreenJog(()=>({
   show:true,controller,online,busy,fresh:fresh(),frameAt,
   following:state?.following,fault:state?.servo_failed || !!state?.phase || state?.source!=='actual',
-  limit:state?.motion_mode==='jog_limit'?state.depth_source:''
-}));
+  mode:state?.motion_mode,detail:state?.depth_source
+}), {follow:$('follow'), pause:$('pause')});
 for(const id of ['trigger','device','home'])$(id).oninput=()=>{$('confirm').checked=false;update();};
 $('confirm').onchange=update;
 $('preview').onclick=()=>action(controller.preview_running?'camera/stop':'camera/start',{serial:$('device').value});

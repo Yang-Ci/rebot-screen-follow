@@ -44,6 +44,9 @@
   const screenMode = () => mode === 'monitor' && $('robotTarget').value === 'screen';
   function updateTarget() {
     const screen = screenMode();
+    document.querySelector('.robot-shortcuts').textContent = screen ?
+      'R 开始跟随　·　空格 开始或暂停　·　Q / Esc 退出并回零' :
+      'R 开始跟随　·　空格 暂停　·　Q / Esc 退出并回零';
     $('faceOptions').hidden = $('faceInfo').hidden = !screen;
     for (const node of document.querySelectorAll('.hand-only')) node.hidden = screen;
     $('gripperCard').hidden = screen;
@@ -136,7 +139,7 @@
   let stream = null, worker = null, epoch = 0, enabled = false, busy = false, starting = false;
   let frameId = 0, lastSent = 0, lastSeen = 0, anchor = null, anchorType = null;
   let fpsWindow = performance.now(), fpsFrames = 0, lastPreviewFrame = null, captureRate = null, videoFrameCallback = null;
-  let jogFrameAt=0, jogStateAt=0, jogLimit="";
+  let jogFrameAt=0, jogStateAt=0, jogMode="", jogDetail="";
   function resetFps() { jogFrameAt=0; fpsWindow = performance.now(); fpsFrames = 0; lastPreviewFrame = null; captureRate = null; $('previewFps').textContent = '采集 — · 预览 — FPS'; }
   function countPreviewFrame(id, rate) {
     if (Number.isFinite(rate)) captureRate = rate;
@@ -440,7 +443,7 @@
   $('robotPause').addEventListener('click', () => robotAction('follow', {enabled:false}));
   $('robotStop').addEventListener('click', () => robotAction('shutdown'));
   document.addEventListener('keydown', event => {
-    if (mode !== 'monitor' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || mode !== 'monitor' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     const tag = event.target?.tagName;
     if ((tag === 'INPUT' || tag === 'TEXTAREA' || event.target?.isContentEditable) && event.key !== 'Escape') return;
     if ((event.key === 'q' || event.key === 'Q' || event.key === 'Escape') && controllerState.running && !controllerState.stopping) {
@@ -649,7 +652,7 @@
   }
 
   let stateRequestPending = false;
-  const motionLabels = {jog_forward:'W · 手动前进',jog_back:'S · 手动后退',jog_limit:'运动受限',braking:'减速中',confirming:'确认偏移',compliant:'柔顺跟随', full:'完整跟随', planar:'平面跟随', prediction:'短时预测', waiting:'等待重识别', hold:'保持位置', following:'正在跟随'};
+  const motionLabels = {rolling:'J6 旋转中',roll_limit:'J6 旋转受限',roll_done:'J6 旋转完成',jog_forward:'W · 手动前进',jog_back:'S · 手动后退',jog_limit:'运动受限',braking:'减速中',confirming:'确认偏移',compliant:'柔顺跟随', full:'完整跟随', planar:'平面跟随', prediction:'短时预测', waiting:'等待重识别', hold:'保持位置', following:'正在跟随'};
   function palmStatus(state) {
     if (state.hand_mode==='face') return [state.depth_status,state.depth_source].filter(Boolean).join(' / ') || '等待人脸';
     if (!state.hand_mode) return state.visible ? '已检测' : '未检测';
@@ -669,7 +672,7 @@
   }
   async function update(){if (mode !== 'monitor' || stateRequestPending) return; stateRequestPending = true; try{const res=await fetch('/api/state',{cache:'no-store'});if(!res.ok)throw Error('network');const s=await res.json();if(mode !== 'monitor')return;telemetryOnline=!!s.online;
     jogStateAt=performance.now()-Number(s.age_s)*1000;
-    jogLimit=s.motion_mode==='jog_limit'?s.depth_source:'';
+    jogMode=s.motion_mode;jogDetail=s.depth_source;
     gravityState=s.gravity_state || '';gravityHomeReady=!!s.home_ready;const feedbackAgeMs=Number(s.feedback_age_ms)+Number(s.age_s)*1000;if(s.online && s.source==='actual' && s.feedback_age_ms!=='' && s.feedback_age_ms!=null && Number.isFinite(feedbackAgeMs) && feedbackAgeMs>=0 && feedbackAgeMs<=300 && Array.isArray(s.joints) && s.joints.length===6 && s.joints.every(Number.isFinite)){latestActualJoints=s.joints.slice();latestActualAt=Date.now()-feedbackAgeMs;}else{latestActualJoints=null;}monitorGripTarget=(s.online && Number.isFinite(s.gripper_open_fraction)) ? Math.max(0, Math.min(1, s.gripper_open_fraction)) * .0715 : null;$('gripperStatus').textContent=monitorGripTarget === null ? '暂无数据' : `目标 ${Math.round(s.gripper_open_fraction * 100)}%`;currentFollowing=!!s.following;servoFault=!!s.servo_failed;updateRobotButtons();$('dot').classList.toggle('online',s.online && !servoFault);$('connection').textContent=servoFault?'控制异常':s.online?'数据更新中':'未连接';$('source').textContent=s.online?(s.source==='actual'?(s.estimated_model_joints ? `模型估算 · 数值为实际反馈（目标 ${s.feedback_rate_hz || '—'} Hz）` : '实际反馈'):s.source==='command'?'关节指令（非实测）':'等待有效关节数据'):'暂无实时数据';if(s.online && !s.model_joints && s.joints) $('source').textContent+=' · 缺少零位修正，模型未更新';$('follow').textContent=followStatus(s);$('robotSafetyStatus').textContent=(s.online&&((!s.following&&/暂停|丢失|反馈|错误|无效|异常|超时/.test(s.error||''))||/深度估算|低速恢复|深度跳变/.test(s.error||'')))?s.error:'';$('palm').textContent=s.online?palmStatus(s):'—';$('hold').textContent=s.online?(s.hold?'已保持':'未保持'):'—';if(s.online && Array.isArray(s.joints)){s.joints.forEach((v,i)=>{const deg=v*180/Math.PI;$('joint'+i).textContent=deg.toFixed(1)+'°';$('bar'+i).style.width=Math.min(100,Math.abs(deg)/180*100)+'%';});const nextModel = s.estimated_model_joints || s.model_joints;
       if(Array.isArray(nextModel) && nextModel.length === 6 && nextModel.every(Number.isFinite)){
         monitorTarget=nextModel.slice();
@@ -686,7 +689,7 @@
     show:mode==='monitor' && (controllerState.running?controllerState.screen_follow:screenMode()),
     controller:controllerState,online:controllerConnected,busy:robotActionPending,
     fresh:telemetryOnline && performance.now()-jogStateAt<350,frameAt:jogFrameAt,
-    following:currentFollowing,fault:servoFault,limit:jogLimit
-  }));
+    following:currentFollowing,fault:servoFault || !latestActualJoints,mode:jogMode,detail:jogDetail
+  }), {follow:$('robotFollow'), pause:$('robotPause')});
   update();setInterval(update,33);
 })();

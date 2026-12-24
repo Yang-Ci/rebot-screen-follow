@@ -32,6 +32,51 @@ class ScreenJogTests(unittest.TestCase):
         for _ in range(40):
             self.tick(direction, point)
 
+    def test_roll_rejects_incomplete_turns_without_clipping(self):
+        self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-80., 80.])
+        for start in (0., -9.9, 9.9):
+            self.q[5] = np.deg2rad(start)
+            self.move(2, (.4, .1, .9))
+            self.assertEqual(self.screen.roll.mode, 'roll_limit')
+            self.assertIn('无法完整旋转', self.screen.roll.message)
+            self.tick(0)
+        self.robot.set_screen_j6.assert_not_called()
+        self.robot.joint_vel_cmd.assert_not_called()
+
+    def test_roll_in_both_directions_is_quintic_and_exclusive(self):
+        self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-80., 80.])
+        self.robot.set_screen_j6.side_effect = lambda angle: self.q.__setitem__(5, angle)
+        self.q[5] = np.deg2rad(-25.)
+        for start, end in ((-25., 65.), (65., -25.)):
+            positions = []
+            for _ in range(1180):
+                self.tick(2, (.4, .2, .9))
+                positions.append(np.degrees(self.q[5]))
+            u = np.minimum(1., np.arange(len(positions))*.01/11.25)
+            expected = start + (end-start)*u**3*(10.-15.*u+6.*u**2)
+            np.testing.assert_allclose(positions, expected, atol=1e-9)
+            self.assertLessEqual(max(abs(np.diff(positions))), .15)
+            self.assertEqual(self.screen.roll.mode, 'roll_done')
+            self.robot.joint_vel_cmd.assert_not_called()
+            self.tick(0)
+
+    def test_roll_checks_actual_and_cancels_on_hold(self):
+        self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-80., 80.])
+        self.q[5] = np.deg2rad(11.)
+        measured = self.q.copy()
+        measured[5] = np.deg2rad(9.)
+        self.screen.tick(self.ctx, self.settings, None, 1., .01, {'actual': measured}, jog=2)
+        self.assertEqual(self.screen.roll.mode, 'roll_limit')
+        self.robot.set_screen_j6.assert_not_called()
+        self.tick(0)
+        self.move(2)
+        self.robot.set_screen_j6.assert_called()
+        self.tick(0, hold=True)
+        count = self.robot.set_screen_j6.call_count
+        self.move(0)
+        self.assertEqual(count, self.robot.set_screen_j6.call_count)
+        self.assertEqual(self.screen.roll.mode, '')
+
     def test_keys_work_without_face_and_release_holds(self):
         self.move(0)
         self.robot.joint_vel_cmd.assert_not_called()

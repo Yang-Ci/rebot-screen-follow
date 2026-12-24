@@ -574,6 +574,14 @@ class RobotProcess:
         """One bounded W/S heartbeat. Reject old sessions and reordered presses."""
         if type(direction) is not int or direction not in (-1, 0, 1) or type(stamp) is not int:
             raise ValueError('无效的前后移动指令')
+        return self._screen_key(direction, started_at, stamp)
+
+    def screen_roll(self, begin, started_at, stamp):
+        if type(begin) is not bool or type(stamp) is not int:
+            raise ValueError('无效的 J6 旋转指令')
+        return self._screen_key(2 if begin else 3, started_at, stamp)
+
+    def _screen_key(self, direction, started_at, stamp):
         with self.lock:
             if (not self._ready() or self.process_mode != 'follow' or not self.screen_follow
                     or started_at != self.started_at or not self.process.stdin):
@@ -585,6 +593,8 @@ class RobotProcess:
                 sample = self.telemetry.latest() if self.telemetry else None
                 if not sample or sample[1] > .25 or sample[0].get('following') != '1':
                     raise RuntimeError('需要先开始跟随并收到实时反馈')
+                if direction in (2, 3) and sample[0].get('fb_valid') != '1':
+                    raise RuntimeError('J6 旋转需要有效关节反馈')
             self.jog_stamp = stamp
             deadline = time.monotonic() + .20 - max(0, age_ms)/1000
             fd = self.process.stdin.fileno()

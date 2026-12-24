@@ -6,6 +6,7 @@ import numpy as np
 from robot_follow.control.kinematics import (compute_damped_pseudoinverse, compute_manipulability,
                                              compute_orientation_error)
 from robot_follow.control.screen_jog import JogMotion
+from robot_follow.control.screen_roll import ScreenRoll
 from robot_follow.control.table_safety import MIN_JOINT6_HEIGHT_M
 
 
@@ -20,6 +21,7 @@ class ScreenFollow:
         self.reset()
 
     def reset(self):
+        self.roll = ScreenRoll()
         self.jog = 0
         self.translation.reset()
         self._forget_track()
@@ -91,12 +93,24 @@ class ScreenFollow:
         if immediate_hold:
             self.reset()
             return self._hold(robot)
+        if self.jog == 2 and jog != 2:
+            self.reset()
+            return self._hold(robot)
         # Key transitions only reset translation. A confirmed turn continues
         # across key presses, reversals and releases.
         switching = jog != self.jog
         if switching:
             self.translation.reset()
             self.jog = jog
+        if jog == 2:
+            if switching:
+                self._forget_track()
+                self.omega.fill(0.)
+                robot.hold()
+                self.holding = False
+            q = robot.get_command_pos()
+            self._checked_poses(context, settings, q, feedback['actual'])
+            return self.roll.tick(robot, q[5], feedback['actual'][5], dt, settings.max_vel_joint)
         if face_enabled and not self.translation.limit_reason:
             self.update(point, stamp, dt, settings.max_vel_angular)
         else:
@@ -116,14 +130,7 @@ class ScreenFollow:
                 raise RuntimeError('HOME 前进方向无效')
             self.translation.axis = axis
         q = robot.get_command_pos()
-        tcp, rotation, jacobian = fk(robot, q)
-        actual, _, _ = fk(robot, feedback['actual'])
-        for position in (tcp, actual):
-            if (not np.isfinite(position).all() or position[2] <= MIN_JOINT6_HEIGHT_M
-                    or np.any(position < settings.workspace_min) or np.any(position > settings.workspace_max)
-                    or np.linalg.norm(position[:2]) > settings.workspace_radius):
-                raise RuntimeError('屏幕跟随超出工作区或触发桌面保护')
-
+        tcp, rotation, jacobian, actual = self._checked_poses(context, settings, q, feedback['actual'])
         twist = np.zeros(6)
         camera = rotation @ context.t_tcp_camera[:3, :3]
         twist[3:] = camera @ self.omega
@@ -155,3 +162,15 @@ class ScreenFollow:
         self.holding = False
         robot.joint_vel_cmd(dq)
         return float(np.linalg.norm(dq))
+
+    @staticmethod
+    def _checked_poses(context, settings, q, measured):
+        robot, fk = context.robot, context.compute_tcp_fk_and_jacobian
+        tcp, rotation, jacobian = fk(robot, q)
+        actual, _, _ = fk(robot, measured)
+        for position in (tcp, actual):
+            if (not np.isfinite(position).all() or position[2] <= MIN_JOINT6_HEIGHT_M
+                    or np.any(position < settings.workspace_min) or np.any(position > settings.workspace_max)
+                    or np.linalg.norm(position[:2]) > settings.workspace_radius):
+                raise RuntimeError('屏幕跟随超出工作区或触发桌面保护')
+        return tcp, rotation, jacobian, actual
