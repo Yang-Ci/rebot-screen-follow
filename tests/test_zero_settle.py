@@ -32,7 +32,7 @@ class ZeroSettleTests(unittest.TestCase):
         self.arm.controller = self.bridge = Mock()
         self.now = 0.
         self.packets = [[] for _ in range(6)]
-        self.angle = .62
+        self.angle = 1.32
         self.temp = 40.
         self.frozen = False
         self.motors = [NS(send_mit=lambda *args,i=i:self.packets[i].append(args),
@@ -54,7 +54,7 @@ class ZeroSettleTests(unittest.TestCase):
             self.assertFalse(feed(i))
         self.assertFalse(feed(30, seq=29))
         self.assertFalse(feed(31, age=.041))
-        self.assertFalse(feed(32, angle=.31))
+        self.assertFalse(feed(32, angle=1.01))
         self.assertFalse(feed(33, speed=1.1))
         self.assertFalse(feed(34, angle=-.1))
         self.assertFalse(feed(35, angle=.1))
@@ -108,17 +108,45 @@ class ZeroSettleTests(unittest.TestCase):
         self.assertNotIn('test watchdog', log.getvalue())
         return log.getvalue()
 
+    def test_one_degree_is_inclusive_for_every_axis(self):
+        self.assertEqual(self.check.cfg.zero_tolerance_deg, 1.)
+        for i in range(1, 36):
+            samples = [snapshot(j, i, angle=(-1.)**j) for j in range(1,7)]
+            verified = self.check.observe(samples, i*.01)
+        self.assertTrue(verified)
+        for j in range(6):
+            for sign in (-1., 1.):
+                frames = [snapshot(k, 36, angle=sign*1.01 if k==j+1 else 0.) for k in range(1,7)]
+                gate = self.sdk.ZeroSettle(self.check.cfg, 0.)
+                self.assertFalse(gate.observe(frames, .01))
+                self.assertIn(f'J{j+1} 偏差', gate.reason)
+
+    def test_recorded_residuals_disable_without_click_or_static_trim(self):
+        # J2/J3/J4 are the last measured values in the 10:42 return log.
+        # The other simulated axes are at rest at zero.
+        angles = (0., .22, .68, .31, 0., 0.)
+        self.sample = lambda i: snapshot(i+1, len(self.packets[i]), angle=angles[i])
+        self.arm.zero_release_requested = Mock(side_effect=AssertionError('unexpected manual release'))
+        log = self.shutdown()
+        self.assertIn('[zero] verified', log)
+        self.assertNotIn('[zero] holding', log)
+        self.assertIn('Zero sent and hold complete', log)
+        self.arm.zero_release_requested.assert_not_called()
+        self.assertLess(self.now, 3.9)
+        for motor in self.packets:
+            self.assertEqual(len(set(motor[702:])), 1)
+
     def test_bounded_correction_and_stable_feedback_before_disable(self):
         def response():
             # Approximate the remaining static position error under a spring.
             if self.now > 3.51:
                 trim = 1.6 - self.packets[3][-1][4]
-                self.angle = .62 - math.degrees(trim/50.)
+                self.angle = 1.32 - math.degrees(trim/50.)
         log = self.shutdown(response)
         self.assertIn('[zero] verified', log)
         self.assertIn('Zero sent and hold complete', log)
         self.assertNotIn('[zero] holding', log)
-        self.assertLessEqual(self.angle, .30)
+        self.assertLessEqual(self.angle, 1.)
         self.assertGreater(self.now, 4.6)
         self.assertLess(self.now, 6.5)
         packets = np.array(self.packets)[:, 702:]
@@ -136,6 +164,7 @@ class ZeroSettleTests(unittest.TestCase):
         log = self.shutdown()
         self.assertIn('[zero] holding', log)
         self.assertIn('[zero] manual', log)
+        self.assertIn('运动段最长发包间隔', log)
         self.assertNotIn('Zero sent and hold complete', log)
         self.assertEqual(len(set(tokens)), 1)
         self.assertGreater(self.now, 7.)

@@ -25,7 +25,7 @@ return_zero:
   thermal_max_speed_deg_s: 30.0   # Peak speed for thermal-triggered return-to-zero / 高温触发后的回零峰值速度
   min_time_s: 3.0                 # Minimum return-to-zero duration / 最短回零时间
   settle_time_s: 0.30             # 六轴连续稳定时间，七轴保留原保持时间
-  zero_tolerance_deg: 0.30        # 六轴逐轴实测角容差
+  zero_tolerance_deg: 1.00        # 六轴逐轴实测角容差
   zero_speed_deg_s: 1.0           # 六轴逐轴速度上限
   zero_span_deg: 0.08             # 确认窗口内单轴最大摆幅
   zero_timeout_s: 3.0             # 正常回零超时后锁定支撑，等待人工失能

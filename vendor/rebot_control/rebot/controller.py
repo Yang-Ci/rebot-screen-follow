@@ -1210,8 +1210,12 @@ class ReBotRSMITController:
         record("最后零位指令", zero)
         settle = self.config.return_zero.settle_time_s
         if self.motor_count == 6:
-            if not self._verify_zero(support, record, last_dispatch):
-                return
+            try:
+                if not self._verify_zero(support, record, last_dispatch):
+                    return
+            finally:
+                # Preserve motion timing even if zero verification times out.
+                print(f"[回零诊断] 运动段最长发包间隔 {longest_gap * 1000:.2f} ms")
         elif thermal:
             # The monitoring worker has stopped. Cover the end of the move
             # and the final hold even when it is shorter than a telemetry tick.
@@ -1226,7 +1230,8 @@ class ReBotRSMITController:
         else:
             time.sleep(settle)
         record("准备失能", zero)
-        print(f"[回零诊断] 最长发包间隔 {longest_gap * 1000:.2f} ms")
+        if self.motor_count != 6:
+            print(f"[回零诊断] 最长发包间隔 {longest_gap * 1000:.2f} ms")
         if support is not None:
             print(f"[回零诊断] {support.return_summary()}")
         print("[Return-to-zero / 回零] Zero sent and hold complete, ready to disable"
@@ -1243,7 +1248,7 @@ class ReBotRSMITController:
         next_record = next_release = next_check = check.start
         next_progress = check.start + .25
         waiting = None
-        print('[zero] checking 六轴零位确认中', flush=True)
+        print(f'[zero] checking 六轴零位确认中，±{cfg.zero_tolerance_deg:g}° 内稳定后自动失能', flush=True)
         while True:
             remaining = last_dispatch + period - time.perf_counter()
             time.sleep(remaining if remaining > 0. else period)

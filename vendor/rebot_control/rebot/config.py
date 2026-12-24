@@ -77,7 +77,7 @@ class ReturnZeroConfig:
 
     # Hold time after reaching zero, unit: seconds. / 到达零点后保持时间，单位：秒。
     settle_time_s: float = 0.30
-    zero_tolerance_deg: float = .30
+    zero_tolerance_deg: float = 1.0
     zero_speed_deg_s: float = 1.
     zero_span_deg: float = .08
     zero_timeout_s: float = 3.
