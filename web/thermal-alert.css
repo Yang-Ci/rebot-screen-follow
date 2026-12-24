@@ -1,0 +1,17 @@
+#thermalAlert:not([hidden]) {
+  position: fixed;
+  z-index: 1000;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 94vw;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #a52018;
+  color: white;
+  font: 600 14px/1.5 system-ui, sans-serif;
+  box-shadow: 0 4px 18px #0005;
+  pointer-events: none;
+}
+#thermalAlert[data-level="warning"] { background: #ffd475; color: #3c2600; }

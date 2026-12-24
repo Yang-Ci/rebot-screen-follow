@@ -509,6 +509,7 @@
       const state = await response.json(), old = controllerState;
       controllerConnected = true;
       controllerState = state;
+      showThermalAlert(state.thermal_event);
       if(state.screen_payload){
         if(screenModel) screenModel.rotation.z=(state.screen_payload.mount_roll_deg-90)*Math.PI/180;
         const {mass_g,com_from_flange_mm}=state.screen_payload;

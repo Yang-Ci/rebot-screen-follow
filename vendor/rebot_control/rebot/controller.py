@@ -713,6 +713,14 @@ class ReBotRSMITController:
         self.last_temperatures = temperatures
         return temperatures
 
+    @staticmethod
+    def _thermal_event(action: str, motor_id: int, temperature: float) -> None:
+        """Machine-readable edge for the dashboard. No extra CAN transactions."""
+        try:
+            print(f"\n[thermal] {action} J{motor_id} {temperature:.1f}", flush=True)
+        except OSError:
+            pass
+
     def _report_temperature_alerts(
         self,
         temperatures: list[float | None],
@@ -731,6 +739,7 @@ class ReBotRSMITController:
             if temp >= self.temp_alarm_c:
                 if not self._temp_alarm_active[index]:
                     self._temp_alarm_active[index] = True
+                    self._thermal_event("warning", motor_id, temp)
 
                     print(
                         "\n[Temp alarm / 温度报警] "
@@ -742,8 +751,9 @@ class ReBotRSMITController:
                         "机械臂继续运行"
                     )
 
-            elif temp < self.temp_alarm_c - hysteresis:
+            elif self._temp_alarm_active[index] and temp < self.temp_alarm_c - hysteresis:
                 self._temp_alarm_active[index] = False
+                self._thermal_event("clear", motor_id, temp)
 
     def _temperature_loop(self) -> None:
         """Execute the three-level temperature protection. / 执行三级温度保护。"""
@@ -801,6 +811,7 @@ class ReBotRSMITController:
                     emergency=True,
                     wait=False,
                 )
+                self._thermal_event("disconnect", hottest_motor_id, hottest_temp)
                 return
 
             if hottest_temp >= self.temp_return_zero_c:
@@ -825,6 +836,7 @@ class ReBotRSMITController:
                     thermal=True,
                     wait=False,
                 )
+                self._thermal_event("return", hottest_motor_id, hottest_temp)
                 return
 
             self._report_temperature_alerts(temperatures)
@@ -1219,6 +1231,7 @@ class ReBotRSMITController:
                             f"{hottest_temp:.1f}°C，"
                             "立即中止回零"
                         )
+                        self._thermal_event("disconnect", motor_id, hottest_temp)
                         completed = False
                         break
 

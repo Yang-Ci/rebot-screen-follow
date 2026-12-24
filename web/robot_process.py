@@ -13,6 +13,7 @@ from pathlib import Path
 
 from live_telemetry import LiveTelemetryReceiver
 from home_manager import HomeManager
+from thermal_events import ThermalEvents
 
 
 def validate_motion_settings(settings):
@@ -60,6 +61,7 @@ class RobotProcess:
         self.preview_path = None
         self.stopping = False
         self.log_path = None
+        self.thermal_events = ThermalEvents()
         self.started_at = None
         self.ended_at = None
         self.lock_file = None
@@ -214,6 +216,7 @@ class RobotProcess:
             preview_running = self.preview_process is not None and self.preview_process.poll() is None
             preview_failed = self.preview_process is not None and not preview_running
             return {'running': running, 'ready': self._ready(), 'stopping': self.stopping and running,
+                    'thermal_event': self.thermal_events.read(self.log_path, running),
                     'process_mode': self.process_mode if running else None, 'gravity_fault': gravity_fault,
                     'home_save': dict(self.home_save) if self.home_save else None,
                     'motion_settings': self.motion_settings if running else None,

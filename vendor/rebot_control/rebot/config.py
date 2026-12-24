@@ -43,8 +43,8 @@ class MotorConfig:
 class TemperatureThresholds:
     """Three-level temperature protection thresholds, unit: °C. / 三级温度保护阈值，单位：°C。"""
 
-    alarm_c: float = 80.0
-    return_zero_c: float = 100.0
+    alarm_c: float = 115.0
+    return_zero_c: float = 125.0
     disconnect_c: float = 140.0
 
     def __post_init__(self) -> None:

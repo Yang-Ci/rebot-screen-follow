@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>蓝球跟随 · D435i 真机</title>
 <link rel="stylesheet" href="screen.css">
-<link rel="stylesheet" href="screen-jog.css">
+<link rel="stylesheet" href="screen-jog.css"><link rel="stylesheet" href="thermal-alert.css">
 </head>
-<body class="live">
+<body class="live"><div id="thermalAlert" role="alert" hidden></div>
 <header><b class="brand">R<span>●</span></b><div><small>REBOT ARM &nbsp; / &nbsp; B601-RS</small><h1>六轴屏幕跟随</h1></div>
 <nav><a href="/screen.html">模拟实验台</a>　<a href="/">控制台 / 示教 ↗</a></nav></header>
 <main>
@@ -39,5 +39,5 @@
 </main>
 <footer>J1 – J6　·　无 J7　·　蓝球为人脸中心，白点为相机光轴。转向时白点固定，蓝球向内圈靠近。关闭网页不会停止真机，离开前请退出并回零。</footer>
 <script src="lib/three-r128.min.js"></script><script src="lib/STLLoader-umd.js"></script><script src="lib/URDFLoader.js"></script>
-<script src="screen-model.js"></script><script src="screen-ik.js"></script><script src="screen-jog.js"></script><script src="screen-live.js"></script>
+<script src="screen-model.js"></script><script src="screen-ik.js"></script><script src="thermal-alert.js"></script><script src="screen-jog.js"></script><script src="screen-live.js"></script>
 </body></html>

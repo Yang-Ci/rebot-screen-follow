@@ -51,8 +51,8 @@ Layer overview:
 - Per-joint speed limits for 7 motors (J1–J6 arm + CAN ID 7 gripper; 20°/s default, smoothed in the control loop)
 - Real-time MOS temperature monitoring of every motor (2 Hz by default)
 - Three-level temperature protection:
-  - ≥ 80°C: warning, keeps running
-  - ≥ 100°C: stops motion, slowly returns to zero, then disables
+  - ≥ 115°C: warning, keeps running
+  - ≥ 125°C: stops motion, slowly returns to zero, then disables
   - ≥ 140°C: immediate emergency disable, no return-to-zero
 - Safe exit: pressing Esc, Ctrl+C, or calling `arm.stop()` returns the arm to zero along a smoothstep trajectory before disabling
 - Pressing Ctrl+C again during return-to-zero aborts it and disables immediately
@@ -93,8 +93,8 @@ python3 examples/mit_position_control.py
 | `can.host_id` | Host ID | `0xFD` |
 | `control.control_hz` | MIT command rate (not the motion speed) | 200 Hz |
 | `control.telemetry_hz` | Temperature polling rate | 2 Hz |
-| `temperatures.alarm_c` | Temperature warning threshold | 80°C |
-| `temperatures.return_zero_c` | High-temperature return-to-zero threshold | 100°C |
+| `temperatures.alarm_c` | Temperature warning threshold | 115°C |
+| `temperatures.return_zero_c` | High-temperature return-to-zero threshold | 125°C |
 | `temperatures.disconnect_c` | Emergency disable threshold | 140°C |
 | `return_zero.max_speed_deg_s` | Peak speed of a normal return-to-zero | 30°/s |
 | `return_zero.thermal_max_speed_deg_s` | Peak speed of a thermal return-to-zero | 30°/s |

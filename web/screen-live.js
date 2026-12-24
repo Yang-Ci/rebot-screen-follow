@@ -178,6 +178,7 @@ async function poll(){
       clearFrame();$('confirm').checked=false;
     }
     controller=c;state=s;stateAt=performance.now();online=true;lastRun=c.running;
+    showThermalAlert(c.thermal_event);
     if(changed && !c.running)choices();
     if(c.exit_code && !c.running)message(c.error_summary||'控制器已退出，请到控制台查看日志。');
   }catch{online=false;state=null;$('confirm').checked=false;}

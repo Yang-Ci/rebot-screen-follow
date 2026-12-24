@@ -49,8 +49,8 @@ rebot_control/
 - 七电机（J1–J6 机械臂 + CAN ID 7 夹爪），各关节独立速度限制（默认 20°/s，控制循环内平滑）
 - 实时监控各电机 MOS 温度（默认 2 Hz）
 - 三级温度保护：
-  - ≥ 80°C：温度报警，继续运行
-  - ≥ 100°C：停止运动，缓慢回零后失能
+  - ≥ 115°C：温度报警，继续运行
+  - ≥ 125°C：停止运动，缓慢回零后失能
   - ≥ 140°C：立即紧急失能，不再回零
 - 安全退出：按 Esc、Ctrl+C 或调用 `arm.stop()`，机械臂以 smoothstep 轨迹缓慢回零后失能
 - 回零过程中再次按 Ctrl+C，立即中止回零并失能
@@ -91,8 +91,8 @@ python3 examples/mit_position_control.py
 | `can.host_id` | 主机 ID | `0xFD` |
 | `control.control_hz` | MIT 指令发送频率（非运动速度） | 200 Hz |
 | `control.telemetry_hz` | 温度读取频率 | 2 Hz |
-| `temperatures.alarm_c` | 温度报警阈值 | 80°C |
-| `temperatures.return_zero_c` | 高温回零阈值 | 100°C |
+| `temperatures.alarm_c` | 温度报警阈值 | 115°C |
+| `temperatures.return_zero_c` | 高温回零阈值 | 125°C |
 | `temperatures.disconnect_c` | 紧急失能阈值 | 140°C |
 | `return_zero.max_speed_deg_s` | 普通回零峰值速度 | 30°/s |
 | `return_zero.thermal_max_speed_deg_s` | 高温触发的回零峰值速度 | 30°/s |
