@@ -116,18 +116,52 @@ class HomeMotionTests(unittest.TestCase):
                         patch.object(self.arm, '_read_temperatures_once', return_value=[25.] * 7), \
                         patch.object(self.arm, '_send_mit_positions', side_effect=send):
                     self.arm._safe_return_to_zero()
-                slope = 1.5 if thermal else 1.875
+                slope = 1.875
                 arm_time = max(3., slope * 50.3 / 30.)
                 grip_time = max(3., slope * gripper / 30.)
                 if thermal:
                     arm_time = grip_time = max(arm_time, grip_time)
                 ticks = np.ceil(np.array([arm_time] * 6 + [grip_time]) * self.arm.control_hz)
                 u = np.minimum(np.arange(1, max(ticks) + 1)[:, None] / ticks, 1.)
-                progress = u**2 * (3 - 2*u) if thermal else u**3 * (10 - 15*u + 6*u**2)
+                progress = u**3 * (10 - 15*u + 6*u**2)
                 np.testing.assert_allclose(packets[:-1], start * (1 - progress), atol=1e-12)
                 np.testing.assert_array_equal(packets[-1], np.zeros(7))
                 peak_speed = np.max(np.abs(np.diff(np.rad2deg([start, *packets]), axis=0))) * self.arm.control_hz
                 self.assertLessEqual(peak_speed, 30.)
+
+    def test_handoff_and_return_respect_lower_thermal_cap(self):
+        config = replace(self.arm.config.return_zero, max_speed_deg_s=30.,
+                         thermal_max_speed_deg_s=10.)
+        plan = self.module.ReturnPlan.build(np.radians([48.] * 6), config, 200.,
+                                            thermal=True, handoff=np.radians([54.] * 6))
+        self.assertGreater(plan.handoff_steps, 100)
+        positions = np.array([54. + weight * (math.degrees(q[0]) - 54.)
+                              for q, weight in plan.samples()])
+        self.assertAlmostEqual(positions[plan.handoff_steps], 48.)
+        self.assertEqual(positions[-1], 0.)
+        self.assertLessEqual(np.max(np.abs(np.diff(positions))) * 200., 10.)
+
+    def test_slow_telemetry_never_causes_catch_up_packets(self):
+        self.arm.thermal_return_requested = True
+        self.arm.control_hz = 50.
+        clock = [0.]
+        sends = []
+        def advance(seconds):
+            clock[0] += seconds
+        def poll():
+            advance(.035)
+            return [125.] * 7
+        timer = SimpleNamespace(monotonic=lambda: clock[0], perf_counter=lambda: clock[0],
+                                sleep=advance)
+        with patch.object(self.module, 'time', timer), \
+                patch.object(self.arm, '_read_positions_rad', return_value=[.2]*7), \
+                patch.object(self.arm, '_read_temperatures_once', side_effect=poll), \
+                patch.object(self.arm, '_send_mit_positions',
+                             side_effect=lambda *a, **kw: sends.append(clock[0])):
+            self.arm._safe_return_to_zero()
+        self.assertGreater(len(sends), 100)
+        self.assertGreaterEqual(min(np.diff(sends)), .02 - 1e-12)
+        self.assertGreater(max(np.diff(sends)), .05)
 
     def test_follow_exit_keeps_preload_then_transfers_to_gravity(self):
         with patch.dict(sys.modules, {'pinocchio': Mock()}):

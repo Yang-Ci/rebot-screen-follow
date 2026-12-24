@@ -1,6 +1,7 @@
 """Bounded, freshness-checked MIT command bridge for the existing SDK sender."""
 from __future__ import annotations
 
+from functools import partial
 import threading
 import time
 import numpy as np
@@ -54,6 +55,7 @@ class GravitySender:
         self.return_warning = ''
         self.fault = threading.Event()
         self.attached = False
+        self.thermal_factory = None
 
     def publish(self, command, sampled_at):
         vectors = []
@@ -74,10 +76,14 @@ class GravitySender:
                 self.arm.target_positions[:6] = vectors[0].tolist()
                 self.arm.command_positions[:6] = vectors[0].tolist()
 
-    def attach(self):
+    def attach(self, robot=None):
         with self.lock:
-            if self.attached or self.snapshot is None:
+            if self.attached or self.snapshot is None or self.arm.shutdown_started:
                 raise RuntimeError('重力示教发送器状态无效')
+            if robot is not None and robot.six_axis:
+                self.previous_factory = getattr(self.arm, 'thermal_return_factory', None)
+                self.thermal_factory = partial(self.prepare_supported_return, robot=robot)
+                self.arm.thermal_return_factory = self.thermal_factory
             self.attached = True
             self.arm._send_mit_positions = self.send
 
@@ -99,48 +105,70 @@ class GravitySender:
             else:
                 self._detach_locked()
 
-    def return_from_position_hold(self, previous, measured, sampled, robot):
+    @property
+    def handoff_position(self):
+        return self.handoff[0]
+
+    def prepare_supported_return(self, previous, measured, sampled, robot):
+        """Called by the shutdown worker only after the MIT sender has stopped."""
         count = 6 if robot.six_axis else 7
         if any(n != count for n in (self.arm.motor_count, len(self.arm.motors),
                                     len(self.arm.config.motors), len(previous), len(measured))):
             raise ValueError('回零交接的电机数量与负载模型不匹配')
         gravity, limits = gravity_model_parameters(robot)
-        motors = self.arm.config.motors[:6]
-        kp = np.array([m.kp for m in motors])
-        kd = np.array([m.kd for m in motors])
-        hold = np.array(previous[:6])
         actual = np.array(measured[:6])
-        if (actual.shape != (6,) or hold.shape != (6,)
-                or not np.isfinite(kp).all() or not np.isfinite(kd).all()
-                or not np.isfinite(actual).all() or not np.isfinite(hold).all()
+        if self.attached:
+            # A thermal stop can pre-empt teaching before prepare_return().
+            # The last packet, not the most recently published target, supplied support.
+            if (self.fault.is_set() or self.last_sent is None
+                    or not 0. <= self.clock() - self.snapshot[0] <= self.max_age):
+                raise ValueError('示教指令已过期或无效')
+            hold, torque, kp, kd = self.last_sent
+        else:
+            motors = self.arm.config.motors[:6]
+            kp = np.array([m.kp for m in motors])
+            kd = np.array([m.kd for m in motors])
+            hold = np.array(previous[:6])
+            torque = np.zeros(6)
+        if (any(v.shape != (6,) or not np.isfinite(v).all()
+                for v in (hold, actual, torque, kp, kd))
+                or np.any(np.abs(torque) > limits)
                 or np.any(np.abs(kp * (hold - actual)) > limits)):
             raise ValueError('位置保持指令与实测姿态的偏差超出补偿范围')
-        # Preserve Kp*(q_des-q) on the first tick as gravity FF starts at zero.
-        self.handoff = self.last_sent = (hold, np.zeros(6), kp, kd)
+        self.handoff = self.last_sent = (hold, torque, kp, kd)
         self.return_gravity = gravity_from_feedback(robot, actual, sampled, gravity, limits, self.clock)
-        return self.send_return
+        return self
 
-    def send_return(self, positions_rad, *, lock_timeout):
-        packet = self._return_command(positions_rad, self.clock())
+    def send_return(self, positions_rad, *, lock_timeout, weight=None):
+        packet = self._return_command(positions_rad, self.clock(), weight)
         self._send_packet(positions_rad, lock_timeout, *packet)
         return [*packet[0], *positions_rad[6:]]
+
+    def return_summary(self):
+        if self.return_fallback is not None:
+            return f'回零补偿渐退为位置控制：{self.return_warning}'
+        return (f'回零 J4 重力前馈指令：交接 {self.handoff[1][3]:.2f} Nm，'
+                f'末帧 {self.last_sent[1][3]:.2f} Nm')
 
     def _detach_locked(self):
         self.attached = False
         self.arm._send_mit_positions = self.original
+        if self.thermal_factory is not None:
+            self.arm.thermal_return_factory = self.previous_factory
+            self.thermal_factory = None
 
     def finish_return(self):
         with self.lock:
             self._detach_locked()
 
-    def _return_command(self, positions_rad, now):
+    def _return_command(self, positions_rad, now, weight):
         position, torque, kp, kd = self.handoff
         if self.return_started is None:
             self.return_started = now
-        # Match the final position hold or teaching packet, then bring in the return
-        # target and gains as a smooth half-second transition.
-        s = min((now - self.return_started) / .5, 1.)
-        weight = s * s * (3. - 2. * s)
+        if weight is None:
+            # Legacy teaching returns only supply position samples.
+            s = min((now - self.return_started) / .5, 1.)
+            weight = s**3 * (10. + s * (-15. + 6. * s))
         motors = self.arm.config.motors[:6]
         if self.return_fallback is None:
             try:
@@ -167,14 +195,19 @@ class GravitySender:
                 with self.arm.target_lock:
                     positions_rad = self.arm.command_positions.copy()
                 return self.original(positions_rad, lock_timeout=lock_timeout)
-            if self.arm.shutdown_started and (
-                    self.return_gravity is None or self.arm.thermal_return_requested
-                    or self.arm.emergency_disconnect_requested):
-                return self.original(positions_rad, lock_timeout=lock_timeout)
-            if self.return_gravity is not None:
-                if self.arm.shutdown_started and lock_timeout is not None:
+            if self.arm.shutdown_started:
+                # Keep support on an in-flight teaching tick. The shutdown
+                # worker calls send_return directly when its handoff succeeds.
+                thermal = getattr(self.arm, 'thermal_return_requested', False)
+                if thermal:
+                    if lock_timeout is not None:
+                        return self.original(positions_rad, lock_timeout=lock_timeout)
+                elif self.return_gravity is None or self.arm.emergency_disconnect_requested:
+                    return self.original(positions_rad, lock_timeout=lock_timeout)
+                elif lock_timeout is not None:
                     return self.send_return(positions_rad, lock_timeout=lock_timeout)
-                elif self.fault.is_set() or self.clock() - self.snapshot[0] > self.max_age:
+            if self.return_gravity is not None:
+                if self.fault.is_set() or self.clock() - self.snapshot[0] > self.max_age:
                     self.fault.set()
                     self._detach_locked()
                     with self.arm.target_lock:

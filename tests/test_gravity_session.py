@@ -118,7 +118,7 @@ class ScreenStartupTests(unittest.TestCase):
         actual = np.radians([16.,58.12,36.43,20.17,-6.93,-1.89])
         self.robot.read_recent_joint_positions = Mock(return_value=(actual, self.now))
         sender = self.session.sender
-        send = sender.return_from_position_hold(previous, actual, self.now, self.robot)
+        send = sender.prepare_supported_return(previous, actual, self.now, self.robot).send_return
         for elapsed, weight in [(0., 0.), (.25, .5), (.5, 1.)]:
             self.now = 10. + elapsed
             sent = send(actual, lock_timeout=.1)
@@ -133,9 +133,9 @@ class ScreenStartupTests(unittest.TestCase):
             self.assertAlmostEqual(self.arm.motors[3].send_mit.call_args.args[4], expected)
         self.assertIn('stale', sender.return_warning)
         with self.assertRaisesRegex(ValueError, '不匹配'):
-            sender.return_from_position_hold(previous, np.zeros(7), self.now, self.robot)
+            sender.prepare_supported_return(previous, np.zeros(7), self.now, self.robot)
         with self.assertRaisesRegex(ValueError, '偏差'):
-            sender.return_from_position_hold(previous, actual+1., self.now, self.robot)
+            sender.prepare_supported_return(previous, actual+1., self.now, self.robot)
 
     def test_cancellation_or_drive_fault_aborts_before_handoff(self):
         with self.assertRaises(InterruptedError):

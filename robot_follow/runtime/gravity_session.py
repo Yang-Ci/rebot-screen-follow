@@ -89,7 +89,7 @@ class GravitySession:
         if self.cached and not 0 <= self.clock() - sampled <= .040:
             raise RuntimeError('示教首帧在接管前已过期')
         self.sender.publish(command, sampled)
-        self.sender.attach()
+        self.sender.attach(self.robot if self.cached else None)
         self.attached = True
         self.last_actual, self.last_sample = q.copy(), sampled
         self._publish(q, sampled, command, 10.)

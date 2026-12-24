@@ -37,6 +37,7 @@ reBot Arm B601-RS 机械臂适配层
 
 import os
 import sys
+import threading
 import time
 import numpy as np
 
@@ -191,7 +192,7 @@ def _stop_after_failed_start(stop):
 
 
 class _ArmIO:
-    def __init__(self, *, six_axis=False):
+    def __init__(self, *, six_axis=False, thermal_return_factory=None):
         # rebot_control 是源码仓库（无 pip 包），真实包名为 rebot，
         # 控制器类为 ReBotRSMITController（已在本地仓库核对：
         # set_joint_angles 收 7 个【度】(6关节+夹爪)、set_max_speeds 单位度/秒、
@@ -207,6 +208,7 @@ class _ArmIO:
             if [m.motor_id for m in motors] != list(range(1, 7)):
                 raise ValueError('屏幕模式需要按顺序配置 J1–J6')
             self.arm = ReBotRSMITController(config=replace(config, motors=motors))
+            self.arm.thermal_return_factory = thermal_return_factory
         else:
             self.arm = ReBotRSMITController()
         # enable_esc=False：SDK 的 Esc/SIGINT 拦截会在主线程内阻塞数秒
@@ -258,6 +260,7 @@ class _ArmIO:
 # ─────────────────────────────────────────────────────────────
 class RebotAdapter:
     six_axis = False
+    _gravity_local = threading.local()
 
     def __init__(self, urdf_path=URDF_PATH, joint_names=B601_RS_JOINT_NAMES, *, six_axis=False):
         # Pinocchio 模型（运动学 + 重力项）
@@ -276,7 +279,7 @@ class RebotAdapter:
 
         # URDF 校验通过后才连接和使能机械臂。
         self.six_axis = six_axis
-        self.io = _ArmIO(six_axis=six_axis)
+        self.io = _ArmIO(six_axis=six_axis, thermal_return_factory=self._prepare_position_return)
 
         # 速度伺服的状态：当前位置目标（初始 = 当前实际位置，防止使能瞬间跳动）
         try:
@@ -576,21 +579,15 @@ class RebotAdapter:
     def stop(self):
         self.io.stop()
 
+    def _prepare_position_return(self, previous, actual, sampled):
+        from robot_follow.control.gravity_sender import GravitySender
+        sender = GravitySender(self.io.arm)
+        return sender.prepare_supported_return(previous, actual, sampled, self)
+
     def stop_from_position_hold(self):
         """Transfer a settled MIT position hold to gravity-assisted return."""
-        from robot_follow.control.gravity_sender import GravitySender
-        arm = self.io.arm
-        sender = GravitySender(arm)
-
-        def prepare(previous, actual, sampled):
-            return sender.return_from_position_hold(previous, actual, sampled, self)
-
-        arm.stop(return_to_zero=True, wait=True, position_return_factory=prepare)
-        if sender.return_fallback is not None:
-            print(f'[普通退出] 回零补偿渐退为位置控制：{sender.return_warning}', flush=True)
-        elif sender.return_started is not None:
-            print(f'[普通退出] 回零 J4 重力前馈指令：交接 0.00 Nm，'
-                  f'末帧 {sender.last_sent[1][3]:.2f} Nm', flush=True)
+        self.io.arm.stop(return_to_zero=True, wait=True,
+                         position_return_factory=self._prepare_position_return)
 
     def _gripper_keep_deg(self):
         # 夹爪（J7）目标角：初始化时读取并缓存，之后由 set_gripper_deg() 更新。
@@ -639,7 +636,12 @@ class RebotAdapter:
     def gravity_torque(self, q_rad):
         """对应 Panthera.get_Gravity(q)：广义重力项（标定拖拽模式用）"""
         q_full = self._build_q_full(q_rad)
-        g_full = pin.computeGeneralizedGravity(self.model, self.data, q_full)
+        # Thermal shutdown can overlap the last FK or teaching computation.
+        local = self._gravity_local
+        if getattr(local, 'model', None) is not self.model:
+            local.data = self.model.createData()
+            local.model = self.model
+        g_full = pin.computeGeneralizedGravity(self.model, local.data, q_full)
         cols = [self.model.joints[self.model.getJointId(n)].idx_v
                 for n in self.joint_names]
         return g_full[cols]
