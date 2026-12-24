@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import partial
+import math
 import threading
 import time
 import numpy as np
@@ -64,6 +65,8 @@ class GravitySender:
         self.attached = False
         self.thermal_factory = None
         self.j4_damper = None
+        self.j4_peak_sent = 0.
+        self.j4_limit = 0.
 
     def publish(self, command, sampled_at):
         vectors = []
@@ -146,13 +149,29 @@ class GravitySender:
                 or np.any(np.abs(kp * (hold - actual)) > limits)):
             raise ValueError('位置保持指令与实测姿态的偏差超出补偿范围')
         self.j4_damper = J4ReturnDamper() if robot.six_axis else None
+        self.j4_limit = limits[3] if robot.six_axis else 0.
         self.handoff = self.last_sent = (hold, torque, kp, kd)
         self.return_gravity = gravity_from_feedback(robot, actual, sampled, gravity, limits, self.clock)
         return self
 
-    def send_return(self, positions_rad, *, lock_timeout, weight=None, remaining_s=None):
+    def send_return(self, positions_rad, *, lock_timeout, weight=None, remaining_s=None,
+                    j4_velocity=0.):
         packet = self._return_command(positions_rad, self.clock(), weight, remaining_s)
-        self._send_packet(positions_rad, lock_timeout, *packet)
+        # The drive adds Kd * v_ref to the torque command. Do not spend
+        # the gravity margin twice, or carry velocity through a feedback fault.
+        if (self.arm.motor_count != 6 or self.return_fallback is not None
+                or weight != 1. or remaining_s is None or not 0. < remaining_s < math.inf
+                or not math.isfinite(j4_velocity) or not packet[0][3] * j4_velocity < 0.):
+            j4_velocity = 0.
+        else:
+            _, torque, _, kd = packet
+            margin = max(0., self.j4_limit - abs(torque[3]))
+            cap = math.radians(self.arm.config.return_zero.j4_velocity_cap_deg_s)
+            bound = min(cap, margin / kd[3]) if kd[3] > 0. else 0.
+            j4_velocity = max(-bound, min(bound, j4_velocity))
+        self._send_packet(positions_rad, lock_timeout, *packet, j4_velocity=j4_velocity)
+        if abs(j4_velocity) > abs(self.j4_peak_sent):
+            self.j4_peak_sent = j4_velocity
         return [*packet[0], *positions_rad[6:]]
 
     def zero_holder(self):
@@ -271,7 +290,7 @@ class GravitySender:
                     kd = np.asarray([m.kd for m in self.arm.config.motors[:6]], dtype=float)
             self._send_packet(positions_rad, lock_timeout, position, torque, kp, kd)
 
-    def _send_packet(self, positions_rad, lock_timeout, position, torque, kp, kd):
+    def _send_packet(self, positions_rad, lock_timeout, position, torque, kp, kd, *, j4_velocity=0.):
         if (self.arm.motor_count not in (6, 7) or len(positions_rad) != self.arm.motor_count
                 or len(self.arm.motors) != self.arm.motor_count
                 or len(self.arm.config.motors) != self.arm.motor_count):
@@ -280,7 +299,8 @@ class GravitySender:
             for index, motor in enumerate(self.arm.motors):
                 config = self.arm.config.motors[index]
                 if index < 6:
-                    motor.send_mit(float(position[index]), 0.0, float(kp[index]),
+                    velocity = float(j4_velocity) if index == 3 else 0.
+                    motor.send_mit(float(position[index]), velocity, float(kp[index]),
                                    float(kd[index]), float(torque[index]))
                 else:
                     motor.send_mit(float(positions_rad[index]), 0.0,

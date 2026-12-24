@@ -25,6 +25,40 @@ class HomeMotionTests(unittest.TestCase):
         self.arm._control_loop()
         return np.array([motor.send_mit.call_args.args[:2] for motor in self.arm.motors])
 
+    def test_return_velocity_tracks_quintic_without_changing_positions(self):
+        cfg = self.arm.config.return_zero
+        build = self.module.ReturnPlan.build
+        for angle in (-4.15, 0., 4.15, 70., -70.):
+            with self.subTest(angle=angle):
+                start = np.deg2rad([0., 62.7, 0., angle, 0., 0.])
+                plan = build(start, cfg, 200., thermal=False, handoff=start)
+                off = build(start, replace(cfg, j4_velocity_gain=0.), 200.,
+                            thermal=False, handoff=start)
+                self.assertEqual(list(plan.samples()), list(off.samples()))
+                self.assertEqual(off.j4_peak_rad_s, 0.)
+                peak = np.clip(-angle * .4 * 1.875 * 200 / plan.arm_steps, -3., 3.)
+                u = np.linspace(0., 1., plan.arm_steps + 1)
+                expected = peak * 16. * u**2 * (1. - u)**2
+                actual = [plan.j4_velocity(plan.handoff_steps + i) for i in range(len(u))]
+                np.testing.assert_allclose(np.rad2deg(actual), expected, atol=1e-12)
+                self.assertEqual(plan.j4_velocity(plan.handoff_steps - 1), 0.)
+                self.assertEqual(plan.j4_velocity(plan.handoff_steps + len(u)), 0.)
+
+    def test_return_velocity_requires_six_axes_and_support_and_valid_settings(self):
+        cfg = self.arm.config.return_zero
+        start = [.1] * 6
+        build = self.module.ReturnPlan.build
+        self.assertEqual(build(start, cfg, 200., thermal=False).j4_peak_rad_s, 0.)
+        self.assertEqual(build(start + [0.], cfg, 200., thermal=True,
+                               handoff=start).j4_peak_rad_s, 0.)
+        for key, limit in [('j4_velocity_gain', 1.), ('j4_velocity_cap_deg_s', 3.)]:
+            disabled = replace(cfg, **{key: 0.})
+            self.assertEqual(build(start, disabled, 200., thermal=True,
+                                   handoff=start).j4_peak_rad_s, 0.)
+            for invalid in (-.01, limit + .01, math.inf, math.nan):
+                with self.assertRaises(ValueError):
+                    replace(cfg, **{key: invalid})
+
     def test_home_approach_completes_one_quintic_for_all_axes_within_speed_limit(self):
         with patch.dict(sys.modules, {'pinocchio': Mock()}):
             module = importlib.import_module('rebot_adapter')

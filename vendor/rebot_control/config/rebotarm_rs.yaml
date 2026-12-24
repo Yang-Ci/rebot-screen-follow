@@ -29,6 +29,8 @@ return_zero:
   zero_speed_deg_s: 1.0           # 六轴逐轴速度上限
   zero_span_deg: 0.08             # 确认窗口内单轴最大摆幅
   zero_timeout_s: 3.0             # 正常回零超时后锁定支撑，等待人工失能
+  j4_velocity_gain: 0.40          # 六轴回零时 J4 规划速度的前馈比例，0 关闭
+  j4_velocity_cap_deg_s: 3.0      # J4 前馈峰值上限，按整条曲线等比例缩放
 
 # reBot B601-RS:
 # J1-J3: RS06, J4-J6: RS00, motor_id 7: gripper (RS00)

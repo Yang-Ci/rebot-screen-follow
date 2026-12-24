@@ -1193,8 +1193,10 @@ class ReBotRSMITController:
                     sent = self._send_mit_positions(commands, lock_timeout=timeout)
                 else:
                     remaining_s = max(0, end_tick - tick) * period
-                    sent = support.send_return(commands, weight=weight, lock_timeout=timeout,
-                                               remaining_s=remaining_s)
+                    sent = support.send_return(
+                        commands, weight=weight, lock_timeout=timeout,
+                        remaining_s=remaining_s, j4_velocity=plan.j4_velocity(tick),
+                    )
             except TimeoutError as error:
                 print(f"[回零] I/O 锁超时，中止回零：{error}")
                 return
@@ -1216,6 +1218,8 @@ class ReBotRSMITController:
             finally:
                 # Preserve motion timing even if zero verification times out.
                 print(f"[回零诊断] 运动段最长发包间隔 {longest_gap * 1000:.2f} ms")
+                if support is not None:
+                    print(f"[回零诊断] J4 速度前馈峰值 {math.degrees(support.j4_peak_sent):+.2f}°/s")
         elif thermal:
             # The monitoring worker has stopped. Cover the end of the move
             # and the final hold even when it is shorter than a telemetry tick.

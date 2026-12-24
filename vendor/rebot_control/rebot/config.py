@@ -81,12 +81,16 @@ class ReturnZeroConfig:
     zero_speed_deg_s: float = 1.
     zero_span_deg: float = .08
     zero_timeout_s: float = 3.
+    j4_velocity_gain: float = .40
+    j4_velocity_cap_deg_s: float = 3.
 
     def __post_init__(self):
         if (not all(math.isfinite(v) and v > 0 for v in (
                 self.zero_tolerance_deg, self.zero_speed_deg_s, self.zero_span_deg,
                 self.zero_timeout_s)) or not 0 <= self.settle_time_s < self.zero_timeout_s):
             raise ValueError('零位确认参数无效')
+        if not (0. <= self.j4_velocity_gain <= 1. and 0. <= self.j4_velocity_cap_deg_s <= 3.):
+            raise ValueError('J4 速度前馈比例应在 0–1 之间，峰值上限应在 0–3°/s 之间')
 
 
 # Default motor configuration for the reBot B601-RS:

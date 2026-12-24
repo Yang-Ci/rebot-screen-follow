@@ -20,6 +20,7 @@ class ReturnPlan:
     handoff_steps: int
     arm_steps: int
     gripper_steps: int
+    j4_peak_rad_s: float = 0.
 
     @classmethod
     def build(cls, start, config: ReturnZeroConfig, hz, *, thermal, handoff=None):
@@ -40,7 +41,23 @@ class ReturnPlan:
         if handoff is not None:
             distance = max(abs(q - prev) for q, prev in zip(start[:6], handoff, strict=True))
             transition = steps(distance, .5)
-        return cls(tuple(start), speed, transition, arm, gripper)
+        peak = 0.
+        if transition and len(start) == 6:
+            # Anchor velocity to the same quantized duration as position.
+            # Scale the entire curve to its peak limit, avoiding a clipped plateau.
+            desired = -start[3] * 1.875 * hz / arm * config.j4_velocity_gain
+            cap = math.radians(config.j4_velocity_cap_deg_s)
+            peak = max(-cap, min(cap, desired))
+        return cls(tuple(start), speed, transition, arm, gripper, peak)
+
+    def j4_velocity(self, tick: int) -> float:
+        """Signed MIT reference in rad/s for a supported six-axis return."""
+        motion_tick = tick - self.handoff_steps
+        if not 0 < motion_tick < self.arm_steps:
+            return 0.
+        u = motion_tick / self.arm_steps
+        # d(minimum_jerk)/du = 30*u²*(1-u)², normalized by its peak (15/8).
+        return self.j4_peak_rad_s * (4. * u * (1. - u))**2
 
     @property
     def motion_steps(self):

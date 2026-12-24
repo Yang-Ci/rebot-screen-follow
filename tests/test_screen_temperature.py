@@ -91,9 +91,40 @@ class ScreenTemperatureTests(unittest.TestCase):
         blend = 10*t**3 - 15*t**4 + 6*t**5
         np.testing.assert_allclose(hot[2, :end+1, 0], .09 + .01*blend)
         np.testing.assert_allclose(hot[2, :end+1, 4], 4.9*blend, atol=1e-12)
+        steps = int(3. * self.arm.control_hz)
+        u = np.linspace(0., 1., steps + 1)
+        expected = -.1 * .40 * 30. * u**2 * (1. - u)**2 / 3.
+        np.testing.assert_array_equal(hot[[0, 1, 2, 4, 5], :, 1], 0.)
+        np.testing.assert_array_equal(hot[3, :end+1, 1], 0.)
+        np.testing.assert_allclose(hot[3, end:end+steps+1, 1], expected, atol=1e-12)
+        np.testing.assert_array_equal(hot[3, end+steps:, 1], 0.)
+        self.assertIn('J4 速度前馈峰值 -1.43°/s', self.log.read_text())
         self.assertTrue(np.all(np.diff(hot[:, end:, 0]) <= 0.))
         np.testing.assert_array_equal(hot[:, -1, 0], 0.)
         self.bridge.disable_all.assert_called_once()
+
+    def test_return_velocity_respects_torque_margin_and_feedback_failure(self):
+        robot = self.screen_robot()
+        gravity = np.zeros(6)
+        robot.gravity_torque = lambda q: gravity
+        sender = GravitySender(self.arm, clock=lambda: 2.)
+        sender.prepare_supported_return([.1]*6, [.1]*6, 1., robot)
+
+        def sent(velocity):
+            sender.send_return([.05]*6, weight=1., remaining_s=1.,
+                               j4_velocity=velocity, lock_timeout=.1)
+            return self.motors[3].send_mit.call_args.args[1]
+
+        self.assertEqual(sent(.04), 0.)
+        self.assertEqual(sent(np.nan), 0.)
+        self.assertAlmostEqual(sent(-.2), np.deg2rad(-3.))
+        gravity[3] = -6.95
+        self.assertAlmostEqual(sent(-.04), -.01)
+        robot.read_recent_joint_positions = Mock(side_effect=RuntimeError('stale'))
+        self.assertEqual(sent(-.04), 0.)
+        self.assertIsNotNone(sender.return_fallback)
+        robot.read_recent_joint_positions = lambda: (np.full(6, .1), 2.)
+        self.assertEqual(sent(-.04), 0.)
 
     def test_thermal_stop_during_teaching_keeps_last_packet_and_can_abort_handoff(self):
         robot = self.screen_robot()
@@ -121,7 +152,7 @@ class ScreenTemperatureTests(unittest.TestCase):
         self.assertEqual(self.read_once(125.)['action'], 'return')
         self.assertIn('无法交接重力补偿', self.log.read_text())
         for motor in self.motors:
-            self.assertTrue(all(c.args[4] == 0. for c in motor.send_mit.call_args_list))
+            self.assertTrue(all(c.args[4] == c.args[1] == 0. for c in motor.send_mit.call_args_list))
             self.assertEqual(motor.send_mit.call_args.args[0], 0.)
         self.bridge.disable_all.assert_called_once()
 
