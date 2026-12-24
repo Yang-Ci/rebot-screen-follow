@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>六轴屏幕跟随 · ReBot</title>
+<link rel="stylesheet" href="screen.css">
+</head>
+<body>
+<header><b class="brand">R<span>●</span></b><div><small>REBOT ARM &nbsp; / &nbsp; B601-RS</small><h1>屏幕跟随实验台</h1></div>
+<nav><a href="/screen-live.html">D435i 真机跟随 ↗</a>　<a href="/">返回控制台</a></nav></header>
+<main>
+<section class="simulation">
+<div class="head"><div><small>01 &nbsp; / &nbsp; DIGITAL TWIN</small><h2>六轴屏幕姿态</h2></div><span class="badge">仅模拟 · 不连接真机</span></div>
+<div id="scene"><span id="loading">正在加载六轴模型…</span></div>
+<div class="foot"><span>拖动旋转视角 · 滚轮缩放</span><button id="reset">重置姿态 ↺</button></div>
+<div id="joints"></div>
+</section>
+<section class="right">
+<div class="head"><div><small>02 &nbsp; / &nbsp; TRACKING</small><h2 id="title">拖动目标测试</h2></div><strong id="status" role="status">屏幕稳定</strong></div>
+<div id="view"><video muted autoplay playsinline hidden></video><canvas tabindex="0" aria-label="拖动目标或按方向键移动，按 Home 返回中心"></canvas></div>
+<div class="legend"><i></i>启动圈 <span id="outer">12°</span><i></i>停止圈 <span id="inner">3°</span><i></i>屏幕朝向</div>
+<div id="detectionStats" hidden></div>
+<div class="stats"><div>相对偏角<b id="error">0.0°</b></div><div>转向速度<b id="speed">0.0°/s</b></div><div>等待确认<b id="time">0 ms</b></div></div>
+<div class="range"><label for="trigger">启动偏角</label><input type="range" id="trigger" min="6" max="24" value="12"><output for="trigger">12°</output></div>
+<div class="actions"><button id="start">开启电脑摄像头</button><button id="demo">演示移动</button></div>
+<p id="note" role="status">拖动蓝点越过虚线圈，屏幕会在约 0.25 秒后转向。允许自然晃动，进入内圈后自动停稳。</p>
+</section>
+</main>
+<footer>J1 – J6 &nbsp; / &nbsp; 无 J7　·　屏幕上沿对齐 HOME 位的 5 号电机，其他屏幕尺寸为示意。D435i 仅作装配预览，电脑摄像头按 60° 水平视场估算方向。画面仅在浏览器本地处理。</footer>
+<script src="lib/three-r128.min.js"></script><script src="lib/STLLoader-umd.js"></script><script src="lib/URDFLoader.js"></script><script src="screen-model.js"></script>
+<script src="screen-ik.js"></script><script src="screen-timing.js"></script><script src="screen.js"></script>
+</body></html>

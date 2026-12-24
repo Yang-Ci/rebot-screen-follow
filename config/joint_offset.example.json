@@ -1,0 +1,10 @@
+{
+  "joint_offset_rad": [null, null, null, null, null, null],
+  "j1_j5_limit_shift_rad": [null, null, null, null, null],
+  "zero_changed_at": null,
+  "j6_travel": {
+    "zero_changed_at": null,
+    "min_deg": null,
+    "max_deg": null
+  }
+}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蓝球跟随 · D435i 真机</title>
+<link rel="stylesheet" href="screen.css">
+<link rel="stylesheet" href="screen-jog.css">
+</head>
+<body class="live">
+<header><b class="brand">R<span>●</span></b><div><small>REBOT ARM &nbsp; / &nbsp; B601-RS</small><h1>六轴屏幕跟随</h1></div>
+<nav><a href="/screen.html">模拟实验台</a>　<a href="/">控制台 / 示教 ↗</a></nav></header>
+<main>
+<section class="simulation">
+<div class="head"><div><small>01 &nbsp; / &nbsp; DIGITAL TWIN</small><h2>六轴屏幕姿态</h2></div><span class="badge" id="source">等待数据</span></div>
+<div id="scene"><span id="loading">正在加载六轴模型…</span></div>
+<div class="foot"><span>拖动旋转视角 · 滚轮缩放</span><span id="modelNote">模型仅供参考</span></div>
+<div id="joints"></div>
+</section>
+<section class="right">
+<div class="head"><div><small>02 &nbsp; / &nbsp; LIVE TRACKING</small><h2 id="camera">D435i · 真机</h2></div><strong id="status" role="status">连接中</strong></div>
+<div id="view"><canvas width="640" height="480" aria-label="相机镜像画面、蓝色人脸球和启动圈"></canvas><span id="empty">等待相机画面</span></div>
+<div class="legend"><i></i>启动圈 <span id="outer">8°</span><i></i>停止圈 <span id="inner">2°</span><i></i>屏幕朝向</div>
+<div id="detectionStats" role="status">等待人脸</div>
+<div id="jogPanel"><b><kbd id="keyW">W</kbd> 前进</b><b><kbd id="keyS">S</kbd> 后退</b><span>等待控制器</span></div>
+<div id="setup">
+<label>相机<select id="device" disabled></select></label>
+<label>跟随起点<select id="home" disabled></select></label>
+<p id="homeReference">HOME 角度以当前电机零点为准。</p>
+<div class="range"><label for="trigger">启动偏角</label><input id="trigger" type="range" min="6" max="24" value="8"><output id="degrees">8°</output></div>
+<label class="confirm"><input type="checkbox" id="confirm">已核对屏幕起点、运动路径及工作区，硬件急停可用</label>
+<div class="actions"><button id="preview" disabled>仅预览</button><button id="start" disabled>初始化真机</button></div>
+</div>
+<div id="controls" hidden>
+<div class="actions"><button id="follow" disabled>开始跟随</button><button id="pause" disabled>暂停跟随</button><button id="stop" disabled>退出并回零</button></div>
+</div>
+<p id="note" role="status"></p><div id="message" role="alert"></div>
+</section>
+</main>
+<footer>J1 – J6　·　无 J7　·　蓝球为人脸中心，白点为相机光轴。转向时白点固定，蓝球向内圈靠近。关闭网页不会停止真机，离开前请退出并回零。</footer>
+<script src="lib/three-r128.min.js"></script><script src="lib/STLLoader-umd.js"></script><script src="lib/URDFLoader.js"></script>
+<script src="screen-model.js"></script><script src="screen-ik.js"></script><script src="screen-jog.js"></script><script src="screen-live.js"></script>
+</body></html>

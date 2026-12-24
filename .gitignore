@@ -1,0 +1,24 @@
+.venv
+__pycache__/
+logs/
+.venv-arm
+Log/
+output/
+*.py[cod]
+config/*_candidate_*.json
+config/*_samples_*.npz
+config/hand_eye_calibration_d435i.json
+.venv-refactor/
+config/home_profiles/
+
+# Local editor attachments and Python caches
+.codex-attachments/
+.pytest_cache/
+.env
+.env.*
+
+# Machine-specific teaching and encoder data
+config/home_pose*.json
+config/joint_offset*.json
+config/hand_eye_calibration*.json
+!config/joint_offset.example.json

@@ -1,0 +1,65 @@
+"""Servo component wiring follows configuration and is isolated per run."""
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from robot_follow.configuration.follow import FollowConfiguration
+from robot_follow.control.components import ServoComponents
+from robot_follow.control.state import ServoState
+from robot_follow.control.timing import OpticalFlowSpeedLimit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ServoComponentsTests(unittest.TestCase):
+    def test_optical_flow_limit_uses_elapsed_frames_and_recovers_on_measurements(self):
+        limit = OpticalFlowSpeedLimit()
+        self.assertEqual(limit.update(True, 1.), 1.)
+        self.assertEqual(limit.update(False, 1.03), 1.)
+        self.assertEqual(limit.update(True, 1.06), 1.)
+        half = limit.update(True, 1.12)
+        self.assertAlmostEqual(half, .675)
+        self.assertEqual(limit.update(True, 1.12), half)
+        self.assertAlmostEqual(limit.update(True, 1.19), .35)
+        self.assertAlmostEqual(limit.update(False, 2.), .35)
+        self.assertAlmostEqual(limit.update(False, 2.03), .35 + .65 / 6)
+        for i in range(2, 8):
+            limit.update(False, 2. + i * .03)
+        self.assertEqual(limit.scale, 1.)
+
+    def test_slow_palm_confirmation_uses_distinct_frames_and_has_a_deadline(self):
+        state = ServoState()
+        self.assertFalse(state.confirm_slow_palm(True, 1, 1., True))
+        self.assertFalse(state.confirm_slow_palm(True, 1, 1.01, True))
+        self.assertFalse(state.confirm_slow_palm(False, 2, 1.03, True))
+        self.assertIsNone(state.slow_palm_seq)
+        self.assertFalse(state.confirm_slow_palm(True, 3, 2., True))
+        self.assertTrue(state.confirm_slow_palm(True, 4, 2.03, True))
+        self.assertFalse(state.confirm_slow_palm(True, 5, 3., True))
+        self.assertTrue(state.confirm_slow_palm(True, 5, 3.041, True))
+        self.assertFalse(state.confirm_slow_palm(True, 6, 4., True))
+        self.assertTrue(state.confirm_slow_palm(False, 6, 4.01, False))
+
+    def test_components_capture_config_and_keep_independent_state(self):
+        config = FollowConfiguration()
+        config.apply_follow_cfg(config.load_follow_cfg(ROOT / 'config/follow.yaml'))
+        first = ServoComponents.from_configuration(config)
+        second = ServoComponents.from_configuration(config)
+        self.assertEqual(first.target_filter.q, config.kf_q)
+        np.testing.assert_allclose(first.target_filter.r_vector,
+                                   [config.kf_r_xy, config.kf_r_xy, config.kf_r_z])
+        np.testing.assert_allclose(first.axis_noise.refs,
+                                   [config.kf_axis_adapt_ref_xy, config.kf_axis_adapt_ref_xy,
+                                    config.kf_axis_adapt_ref_z])
+        self.assertEqual(first.state.ff_taper_now, config.ff_taper_dist)
+        first.state.actual_velocity[0] = 1.
+        first.target_filter.x[0] = 2.
+        first.axis_noise.scales[0] = 1.5
+        self.assertEqual(second.state.actual_velocity[0], 0.)
+        self.assertEqual(second.target_filter.x[0], 0.)
+        self.assertEqual(second.axis_noise.scales[0], 1.)
+
+
+if __name__ == '__main__':
+    unittest.main()

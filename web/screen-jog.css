@@ -1,0 +1,7 @@
+#jogPanel{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:12px 0;font-size:13px;color:#d9e3de}
+#jogPanel[hidden]{display:none}
+#jogPanel b{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+#jogPanel kbd{padding:3px 8px;line-height:1.2;font:600 14px system-ui;border:1px solid #53625d;border-radius:5px;background:#202925}
+#jogPanel span{color:#afbbb6;font-size:12px}
+#jogPanel.available span{color:#95ddc3}
+#jogPanel kbd.pressed{color:#182218;background:#c3e963;border-color:#c3e963}
