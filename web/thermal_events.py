@@ -5,7 +5,7 @@ import re
 _EVENT = re.compile(rb'\[thermal\] (warning|clear|return|disconnect) (J[1-7]) (\d{1,5}\.\d)')
 
 
-_ZERO = re.compile(rb'^\[zero\] (checking|verified|holding|manual|fault|abort) (.+)$')
+_ZERO = re.compile(rb'^\[zero\] (checking|verified|protecting|residual|fault|abort) (.+)$')
 
 
 class ThermalEvents:
@@ -39,12 +39,7 @@ class ThermalEvents:
             status = _ZERO.match(line)
             if status:
                 phase, message = status[1].decode(), status[2].decode('utf-8', 'replace')
-                token = None
-                if phase == 'holding':
-                    token, _, message = message.partition(' ')
-                    if not re.fullmatch('[0-9a-f]{32}', token):
-                        continue
-                self.zero = {'phase': phase, 'message': message, 'token': token}
+                self.zero = {'phase': phase, 'message': message}
                 continue
             match = _EVENT.search(line)
             if not match:

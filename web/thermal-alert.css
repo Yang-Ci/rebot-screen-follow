@@ -24,10 +24,3 @@
 }
 #zeroStatus strong { font-size: 16px; color: inherit; background: none; padding: 0; }
 #zeroStatus p { margin: 4px 0 0; color: white; }
-#zeroStatus button:not([hidden]) {
-  display: block; width: 100%; margin-top: 12px; padding: 10px; cursor: pointer;
-  color: #2b210f; background: #ffce6a; border: 0; border-radius: 7px; font-weight: 700;
-}
-#zeroStatus button[hidden] { display: none; }
-#zeroStatus button:disabled { opacity: .6; }
-#zeroStatus small { display: block; }

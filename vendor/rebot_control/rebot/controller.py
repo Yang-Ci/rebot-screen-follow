@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import math
 import signal
-import secrets
 import threading
 import time
 from collections import deque
@@ -145,7 +144,6 @@ class ReBotRSMITController:
         self.thermal_return_requested = False
         self.thermal_return_factory = None
         self.prepared_return_factory = None
-        self.zero_release_requested = None
         self.emergency_disconnect_requested = False
 
         self._return_trace = deque(maxlen=1024)
@@ -1249,9 +1247,9 @@ class ReBotRSMITController:
         period = 1. / self.control_hz
         timeout = self._IO_LOCK_SHUTDOWN_TIMEOUT_S
         send_hold = support.zero_holder() if support is not None else None
-        next_record = next_release = next_check = check.start
+        next_record = next_check = check.start
         next_progress = check.start + .25
-        waiting = None
+        protecting = False
         print(f'[zero] checking 六轴零位确认中，±{cfg.zero_tolerance_deg:g}° 内稳定后自动失能', flush=True)
         while True:
             remaining = last_dispatch + period - time.perf_counter()
@@ -1263,12 +1261,14 @@ class ReBotRSMITController:
             if now <= check.start:
                 raise RuntimeError('回零确认时钟无效')
             samples = [m.get_state_snapshot() for m in self.motors]
-            stable = check.observe(samples, now)
+            timed_out = now - check.start >= cfg.zero_timeout_s
+            stable = check.observe(samples, now, allow_residual=(
+                timed_out and not self.thermal_return_requested))
             if now - check.last_valid > check.LOSS_TIMEOUT:
                 raise RuntimeError(f'回零反馈超过 100 ms 未更新，{check.reason}')
 
             # Both normal and thermal holds run after the telemetry worker stops.
-            # Check every fresh MOS trip, including while waiting for assistance.
+            # Check every fresh MOS trip, including during a prolonged hold.
             temperatures = [self._safe_float(s.state.t_mos) if s is not None
                             and 0. <= s.feedback_age_s <= check.MAX_AGE else None for s in samples]
             if self._return_overheated(temperatures):
@@ -1289,36 +1289,35 @@ class ReBotRSMITController:
                     print('[zero] abort 已请求中止回零', flush=True)
                     return False
 
-            if now >= next_progress and not waiting and not stable:
+            if now >= next_record:
+                record('零位确认', zero)
+                next_record = now + (.25 if protecting else .02)
+            if stable and not (timed_out and self.thermal_return_requested):
+                angles = [round(v, 3) for v in check.angles]
+                details = (f'六轴已稳定 {cfg.settle_time_s:.2f} 秒，实测角度 {angles}°，'
+                           f'各轴平均速度的最大绝对值 {max(map(abs, check.mean_speeds)):.2f}°/s')
+                if check.residual:
+                    print(f'[zero] residual {details}，有残差，自动失能，未判定回零成功', flush=True)
+                    return False
+                print(f'[zero] verified {details}', flush=True)
+                return True
+            if timed_out:
+                if self.thermal_return_requested:
+                    raise RuntimeError(f'高温回零未确认到位，{check.reason}，执行保护失能')
+                if not protecting:
+                    protecting = True
+                    print(f'[zero] protecting {check.reason}，仍带电，稳定在零位附近后自动失能。'
+                          '请避开运动范围并检查设备和急停。', flush=True)
+            elif now >= next_progress:
                 print(f'[zero] checking 正在确认 {now - check.start:.1f} 秒 / '
                       f'{cfg.zero_timeout_s:g} 秒 · {check.reason}', flush=True)
                 next_progress = now + .25
-            if now >= next_record and not waiting:
-                record('零位确认', zero)
-                next_record = now + .02
-            if stable and not waiting and now - check.start <= cfg.zero_timeout_s:
-                angles = [round(v, 3) for v in check.angles]
-                print(f'[zero] verified 六轴已稳定 {cfg.settle_time_s:.2f} 秒，'
-                      f'实测角度 {angles}°，最大速度 {max(map(abs, check.speeds)):.2f}°/s', flush=True)
-                return True
-
-            if now - check.start >= cfg.zero_timeout_s:
-                if self.thermal_return_requested:
-                    raise RuntimeError(f'高温回零未确认到位，{check.reason}，执行保护失能')
-                if waiting is None:
-                    waiting = secrets.token_hex(16)
-                    print(f'[zero] holding {waiting} {check.reason}，仍带电，请扶稳后手动失能', flush=True)
-                if now >= next_release and self.zero_release_requested is not None:
-                    if self.zero_release_requested(waiting):
-                        print('[zero] manual 已收到人工失能确认，未判定回零成功', flush=True)
-                        return False
-                    next_release = now + .05
 
             last_dispatch = time.perf_counter()
             if send_hold is None:
                 self._send_mit_positions(zero, lock_timeout=timeout)
             else:
-                send_hold(check, waiting is not None, timeout)
+                send_hold(check, protecting, timeout)
 
     # -------------------------------------------------------------------------
     # Resource cleanup / 资源清理

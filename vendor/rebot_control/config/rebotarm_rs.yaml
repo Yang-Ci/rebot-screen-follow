@@ -26,9 +26,9 @@ return_zero:
   min_time_s: 3.0                 # Minimum return-to-zero duration / 最短回零时间
   settle_time_s: 0.30             # 六轴连续稳定时间，七轴保留原保持时间
   zero_tolerance_deg: 1.00        # 六轴逐轴实测角容差
-  zero_speed_deg_s: 1.0           # 六轴逐轴速度上限
+  zero_speed_deg_s: 1.0           # 确认窗口内逐轴有符号平均速度的绝对值上限
   zero_span_deg: 0.08             # 确认窗口内单轴最大摆幅
-  zero_timeout_s: 3.0             # 正常回零超时后锁定支撑，等待人工失能
+  zero_timeout_s: 3.0             # 普通回零超时后停止修正，零位附近稳定后自动失能
   j4_velocity_gain: 0.40          # 六轴回零时 J4 规划速度的前馈比例，0 关闭
   j4_velocity_cap_deg_s: 3.0      # J4 前馈峰值上限，按整条曲线等比例缩放
 

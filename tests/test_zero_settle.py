@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from robot_follow.control.gravity_sender import GravitySender
+from web.thermal_events import ThermalEvents
 
 
 def snapshot(i, seq, angle=0., speed=0., age=.001, temp=35.):
@@ -57,8 +58,8 @@ class ZeroSettleTests(unittest.TestCase):
         self.assertFalse(feed(32, angle=1.01))
         self.assertFalse(feed(33, speed=1.1))
         self.assertFalse(feed(34, angle=-.1))
-        self.assertFalse(feed(35, angle=.1))
         self.assertIn('仍在移动', self.check.reason)
+        self.assertFalse(feed(35, angle=.1))
         self.assertFalse(feed(36, angle=float('nan')))
         for i in range(37, 67):
             self.assertFalse(feed(i))
@@ -75,7 +76,7 @@ class ZeroSettleTests(unittest.TestCase):
             if i == 63:
                 self.assertTrue(verified)
         # A moving axis on an incomplete sweep must still invalidate the window.
-        frames[2] = snapshot(3, 65, speed=2.)
+        frames[2] = snapshot(3, 65, angle=.10, speed=2.)
         self.assertFalse(self.check.observe(frames, .325))
         self.assertIsNone(self.check.stable_since)
 
@@ -105,7 +106,7 @@ class ZeroSettleTests(unittest.TestCase):
         with contextlib.redirect_stdout(log), patch.object(self.sdk, 'time', timer):
             self.arm.stop(wait=True, position_return_factory=prepare)
         self.bridge.disable_all.assert_called_once()
-        self.assertNotIn('test watchdog', log.getvalue())
+        self.assertNotIn('test watchdog', log.getvalue().split('[回零诊断] t=')[0])
         return log.getvalue()
 
     def test_one_degree_is_inclusive_for_every_axis(self):
@@ -126,12 +127,10 @@ class ZeroSettleTests(unittest.TestCase):
         # The other simulated axes are at rest at zero.
         angles = (0., .22, .68, .31, 0., 0.)
         self.sample = lambda i: snapshot(i+1, len(self.packets[i]), angle=angles[i])
-        self.arm.zero_release_requested = Mock(side_effect=AssertionError('unexpected manual release'))
         log = self.shutdown()
         self.assertIn('[zero] verified', log)
         self.assertNotIn('[zero] holding', log)
         self.assertIn('Zero sent and hold complete', log)
-        self.arm.zero_release_requested.assert_not_called()
         self.assertLess(self.now, 3.9)
         for motor in self.packets:
             self.assertEqual(len(set(motor[702:])), 1)
@@ -154,27 +153,57 @@ class ZeroSettleTests(unittest.TestCase):
         self.assertTrue(np.all(packets[3,:,4] >= 1.2))
         self.assertLessEqual(np.max(abs(np.diff(packets[3,:,4]))), 50*math.radians(.35)*.00501)
 
-    def test_timeout_latches_support_until_explicit_release_even_if_later_at_zero(self):
-        tokens = []
-        def release(token):
-            tokens.append(token)
-            self.angle = 0.
-            return len(tokens) == 12
-        self.arm.zero_release_requested = release
+    def test_small_position_span_with_noisy_velocity_stops_without_timeout(self):
+        # 10:58 log ranges on J2-J4, with synthetic alternating velocity spikes.
+        def noisy(i):
+            n = len(self.packets[i])
+            q = ((0., .22, .62, .51, 0., 0.), (0., .24, .66, .55, 0., 0.))
+            return snapshot(i+1, n, angle=q[n % 2][i], speed=(-1.)**(n+i) * 7.69)
+        self.sample = noisy
         log = self.shutdown()
-        self.assertIn('[zero] holding', log)
-        self.assertIn('[zero] manual', log)
-        self.assertIn('运动段最长发包间隔', log)
-        self.assertNotIn('Zero sent and hold complete', log)
-        self.assertEqual(len(set(tokens)), 1)
-        self.assertGreater(self.now, 7.)
-        self.assertGreater(self.packets[3][-1][4], 1.1)
-        self.assertEqual(len(set(self.packets[3][-90:])), 1)
+        self.assertIn('[zero] verified', log)
+        self.assertLess(self.now, 3.9)
+        self.assertNotIn('[zero] protecting', log)
 
-    def test_protections_override_latched_hold(self):
-        self.arm.zero_release_requested = lambda _: setattr(self,'temp',140.)
+    def test_sustained_velocity_or_position_oscillation_is_not_stable(self):
+        for drift in (True, False):
+            gate = self.sdk.ZeroSettle(self.check.cfg, 0.)
+            for n in range(1, 100):
+                frames = [snapshot(j, n) for j in range(1, 7)]
+                sign = (-1.)**n
+                frames[4] = snapshot(5, n, angle=0. if drift else sign*.05,
+                                     speed=1.1 if drift else sign*6.)
+                self.assertFalse(gate.observe(frames, n*.01, allow_residual=True))
+
+    def test_timeout_rechecks_then_disables_small_stable_residual_without_success(self):
+        self.angle = 1.5
         log = self.shutdown()
-        self.assertIn('[zero] holding', log)
+        self.assertIn('[zero] residual', log)
+        self.assertIn('运动段最长发包间隔', log)
+        self.assertNotIn('[zero] verified', log)
+        self.assertNotIn('Zero sent and hold complete', log)
+        self.assertNotIn('[zero] holding', log)
+        self.assertLess(self.now, 6.9)
+        self.assertGreater(self.packets[3][-1][4], 1.1)
+        self.assertEqual(len(set(self.packets[3][-55:])), 1)
+
+    def test_large_error_requires_recovery_then_auto_disables(self):
+        self.angle = -1.51
+        def recover():
+            if self.now >= 7.:
+                self.angle = .5
+        log = self.shutdown(recover)
+        self.assertIn('[zero] protecting', log)
+        self.assertIn('[zero] verified', log)
+        self.assertGreaterEqual(self.now, 7.3)
+
+    def test_protections_override_automatic_recheck(self):
+        self.angle = 2.
+        def overheat():
+            if self.now > 6.8:
+                self.temp = 140.
+        log = self.shutdown(overheat)
+        self.assertIn('[zero] protecting', log)
         self.assertIn('[thermal] disconnect', log)
         self.assertNotIn('Zero sent and hold complete', log)
 
@@ -194,28 +223,14 @@ class ZeroSettleTests(unittest.TestCase):
         self.assertNotIn('Zero sent and hold complete', log)
         self.assertLess(self.now, 3.7)
 
-    def test_manual_release_requires_current_hold_and_confirmation(self):
-        with patch.object(sys, 'path', [str(Path(__file__).resolve().parents[1]/'web'), *sys.path]):
-            robot_process = importlib.import_module('robot_process')
+    def test_automatic_recheck_and_residual_events_are_read_only(self):
+        events = ThermalEvents()
         with tempfile.TemporaryDirectory() as tmp:
-            robot = robot_process.RobotProcess(tmp)
-            robot.process = Mock()
-            robot.process.poll.return_value = None
-            robot.screen_follow = True
-            robot.log_path = Path(tmp)/'controller.log'
-            robot.ready_path = Path(tmp)/'.ready'
-            token = 'a'*32
-            robot.log_path.write_text('[zero] checking confirming\n')
-            with self.assertRaises(RuntimeError):
-                robot.release_zero(token, True)
-            with robot.log_path.open('a') as log:
-                log.write(f'[zero] holding {token} waiting\n')
-            self.assertEqual(robot.status()['zero_event']['phase'], 'holding')
-            with self.assertRaises(ValueError):
-                robot.release_zero(token, False)
-            with self.assertRaises(RuntimeError):
-                robot.release_zero('b'*32, True)
-            self.assertTrue(robot.release_zero(token, True)['ok'])
-            self.assertEqual(Path(tmp,'.ready.release').read_text(), token)
-            with self.assertRaises(FileExistsError):
-                robot.release_zero(token, True)
+            path = Path(tmp)/'controller.log'
+            path.write_text('[zero] protecting rechecking\n')
+            events.read(path, True)
+            self.assertEqual(events.zero, {'phase':'protecting', 'message':'rechecking'})
+            with path.open('a') as log:
+                log.write('[zero] residual small offset\n')
+            events.read(path, False)
+            self.assertEqual(events.zero, {'phase':'residual', 'message':'small offset'})

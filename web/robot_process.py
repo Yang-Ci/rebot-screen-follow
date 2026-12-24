@@ -163,11 +163,6 @@ class RobotProcess:
             self.ended_at = time.time()
             if getattr(self.process, "stdin", None):
                 self.process.stdin.close()
-            if self.ready_path:
-                try:
-                    Path(str(self.ready_path) + '.release').unlink(missing_ok=True)
-                except OSError:
-                    pass
             if self.preview_path:
                 for path in (self.preview_path, Path(str(self.preview_path) + '.tmp'),
                              Path(str(self.preview_path) + '.fps'), Path(str(self.preview_path) + '.fps.tmp')):
@@ -607,23 +602,6 @@ class RobotProcess:
                 raise RuntimeError('真机程序尚未就绪或正在退出')
             self.process.send_signal(signal.SIGUSR1 if enabled else signal.SIGUSR2)
             return {'ok': True, 'message': '已请求开始跟随' if enabled else '已请求暂停跟随'}
-
-    def release_zero(self, token, confirmed):
-        """Only the live, timed-out six-axis session can accept a release."""
-        if confirmed is not True:
-            raise ValueError('请先扶稳机械臂并确认失能')
-        with self.lock:
-            if not self._running() or not self.screen_follow or not self.ready_path:
-                raise RuntimeError('没有正在保持的六轴控制器')
-            self.thermal_events.read(self.log_path, True)
-            event = self.thermal_events.zero
-            if (not event or event['phase'] != 'holding' or self.thermal_events.stop
-                    or not isinstance(token, str) or not token or event['token'] != token):
-                raise RuntimeError('当前未等待手动失能或会话已变化')
-            path = Path(str(self.ready_path) + '.release')
-            with path.open('xb') as stream:
-                stream.write(token.encode('ascii'))
-            return {'ok': True, 'message': '已请求失能，请保持扶持直到电机断开'}
 
     def shutdown(self):
         with self.lock:

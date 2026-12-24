@@ -7,6 +7,7 @@ import math
 class ZeroSettle:
     MAX_AGE = .040
     LOSS_TIMEOUT = .100
+    NEAR_ZERO_DEG = 1.5  # Existing six-axis static correction envelope.
 
     def __init__(self, config, start):
         self.cfg = config
@@ -17,15 +18,17 @@ class ZeroSettle:
         self.stable_since = None
         self.new_frame = False
         self.dt = 0.
+        self.mean_speeds = None
+        self.residual = False
 
     def _reset(self, reason):
         self.stable_since = None
         self.reason = reason
         return False
 
-    def observe(self, samples, now):
+    def observe(self, samples, now, *, allow_residual=False):
         """Only a complete, newer frame can advance the dwell or the trim."""
-        self.new_frame = False
+        self.new_frame = self.residual = False
         if len(samples) != 6:
             return self._reset('六轴反馈不完整')
         stamps, angles, velocities, sequence = [], [], [], []
@@ -50,7 +53,7 @@ class ZeroSettle:
             raise RuntimeError('回零反馈序号回退')
         # A sample sweep may straddle two CAN cycles. Do not restart a good
         # window just because one reply has not arrived yet. Still validate
-        # every observed angle, velocity and excursion, including mixed frames.
+        # every observed angle and excursion, including mixed frames.
         complete = self.sequence is None or all(a > b for a, b in zip(sequence, self.sequence))
         gap = stamp - self.last_valid
         if gap > self.MAX_AGE:
@@ -60,20 +63,38 @@ class ZeroSettle:
             self.last_valid, self.sequence = stamp, sequence
             self.angles, self.speeds = angles, velocities
             self.new_frame = True
+        tolerance = self.cfg.zero_tolerance_deg
+        limit = max(tolerance, self.NEAR_ZERO_DEG) if allow_residual else tolerance
         worst = max(range(6), key=lambda i: abs(angles[i]))
-        if abs(angles[worst]) > self.cfg.zero_tolerance_deg:
+        # Converting exactly 1.5 degrees from radians can add one ULP.
+        if abs(angles[worst]) > math.nextafter(limit, math.inf):
             return self._reset(f'J{worst+1} 偏差 {angles[worst]:+.2f}°')
-        fastest = max(range(6), key=lambda i: abs(velocities[i]))
-        if abs(velocities[fastest]) > self.cfg.zero_speed_deg_s:
-            return self._reset(f'J{fastest+1} 速度 {velocities[fastest]:+.2f}°/s')
         if self.stable_since is None:
             if not self.new_frame:
                 return False
             self.stable_since = max(stamps)
             self.low, self.high = angles.copy(), angles.copy()
+            self.velocity_sum = [0.] * 6
+            self.frame_count = 0
         for i, q in enumerate(angles):
             self.low[i], self.high[i] = min(self.low[i], q), max(self.high[i], q)
             if self.high[i] - self.low[i] > self.cfg.zero_span_deg:
                 return self._reset(f'J{i+1} 仍在移动')
-        self.reason = '连续稳定时间不足'
-        return self.new_frame and stamp - self.stable_since >= self.cfg.settle_time_s
+        if not self.new_frame:
+            return False
+
+        # A single noisy velocity sample used to restart all six dwell timers.
+        # Average signed velocities over distinct sweeps only. The independent
+        # position span above rejects oscillation even when speeds cancel out.
+        self.frame_count += 1
+        for i, speed in enumerate(velocities):
+            self.velocity_sum[i] += speed
+        if stamp - self.stable_since < self.cfg.settle_time_s:
+            self.reason = '连续稳定时间不足'
+            return False
+        self.mean_speeds = [v / self.frame_count for v in self.velocity_sum]
+        fastest = max(range(6), key=lambda i: abs(self.mean_speeds[i]))
+        if abs(self.mean_speeds[fastest]) > self.cfg.zero_speed_deg_s:
+            return self._reset(f'J{fastest+1} 平均速度 {self.mean_speeds[fastest]:+.2f}°/s')
+        self.residual = max(max(self.high), -min(self.low)) > tolerance
+        return True

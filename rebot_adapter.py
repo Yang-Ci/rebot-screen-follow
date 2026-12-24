@@ -38,7 +38,6 @@ reBot Arm B601-RS 机械臂适配层
 import os
 import sys
 import threading
-from pathlib import Path
 import time
 import numpy as np
 
@@ -210,16 +209,6 @@ class _ArmIO:
                 raise ValueError('屏幕模式需要按顺序配置 J1–J6')
             self.arm = ReBotRSMITController(config=replace(config, motors=motors))
             self.arm.thermal_return_factory = thermal_return_factory
-            ready = os.environ.get('REBOT_WEB_READY_PATH')
-            if ready:
-                release_path = Path(ready + '.release')
-
-                def confirmed(token):
-                    try:
-                        return release_path.read_bytes() == token.encode('ascii')
-                    except OSError:
-                        return False
-                self.arm.zero_release_requested = confirmed
         else:
             self.arm = ReBotRSMITController()
         # enable_esc=False：SDK 的 Esc/SIGINT 拦截会在主线程内阻塞数秒

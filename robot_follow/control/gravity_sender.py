@@ -188,7 +188,7 @@ class GravitySender:
                 self.send_return(zero, lock_timeout=timeout, weight=1.)
                 return
             if (not locked and check.new_frame and check.last_valid - check.start >= .10
-                    and max(map(abs, check.angles)) <= 1.5):
+                    and max(map(abs, check.angles)) <= check.NEAR_ZERO_DEG):
                 for i in (1, 2, 3):
                     if abs(check.speeds[i]) > check.cfg.zero_speed_deg_s:
                         continue
