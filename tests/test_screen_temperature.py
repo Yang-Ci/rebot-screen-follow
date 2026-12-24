@@ -4,6 +4,7 @@ import importlib
 import io
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -61,7 +62,7 @@ class ScreenTemperatureTests(unittest.TestCase):
         robot.model = SimpleNamespace(effortLimit=[36.] * 3 + [14.] * 3, getJointId=int,
                                       joints=[SimpleNamespace(idx_v=i) for i in range(6)])
         robot.gravity_torque = lambda q: np.array([0., -4., 5., 1., 0., 0.])
-        robot.read_recent_joint_positions = lambda: (np.full(6, .1), 0.)
+        robot.read_recent_joint_positions = lambda: (np.full(6, .1), time.monotonic())
         self.arm.thermal_return_factory = robot._prepare_position_return
         self.arm.command_positions[:] = [.09] * 6
         return robot

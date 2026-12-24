@@ -6,6 +6,8 @@ import threading
 import time
 import numpy as np
 
+from .return_damping import J4ReturnDamper
+
 
 def gravity_model_parameters(robot, scale=None):
     limits = np.array([robot.model.effortLimit[
@@ -20,18 +22,23 @@ def gravity_model_parameters(robot, scale=None):
 
 
 def gravity_from_feedback(robot, measured, sampled, gravity, limits, clock=time.monotonic):
-    def read_torque():
+    def read_torque(*, damper=None, target=None):
         try:
-            actual, _ = robot.read_recent_joint_positions()
+            actual, stamp = robot.read_recent_joint_positions()
         except (RuntimeError, AttributeError):
             # A direct read can briefly age out earlier axes' cached replies.
             if clock() - sampled > .10:
                 raise
-            actual = measured
+            actual, stamp = measured, None
         torque = gravity(actual)
         if (torque.shape != (6,) or not np.all(np.isfinite(torque))
                 or np.any(np.abs(torque) > limits)):
             raise ValueError('回零重力补偿力矩无效或超出限制')
+        if damper is not None and stamp is not None:
+            if not 0. <= clock() - stamp <= .040:
+                raise RuntimeError('J4 回零反馈过期')
+            torque = torque.astype(float, copy=True)
+            torque[3] = damper.apply(torque[3], target, actual[3], stamp)
         return torque
     return read_torque
 
@@ -56,6 +63,7 @@ class GravitySender:
         self.fault = threading.Event()
         self.attached = False
         self.thermal_factory = None
+        self.j4_damper = None
 
     def publish(self, command, sampled_at):
         vectors = []
@@ -135,20 +143,25 @@ class GravitySender:
                 or np.any(np.abs(torque) > limits)
                 or np.any(np.abs(kp * (hold - actual)) > limits)):
             raise ValueError('位置保持指令与实测姿态的偏差超出补偿范围')
+        self.j4_damper = J4ReturnDamper() if robot.six_axis else None
         self.handoff = self.last_sent = (hold, torque, kp, kd)
         self.return_gravity = gravity_from_feedback(robot, actual, sampled, gravity, limits, self.clock)
         return self
 
-    def send_return(self, positions_rad, *, lock_timeout, weight=None):
-        packet = self._return_command(positions_rad, self.clock(), weight)
+    def send_return(self, positions_rad, *, lock_timeout, weight=None, remaining_s=None):
+        packet = self._return_command(positions_rad, self.clock(), weight, remaining_s)
         self._send_packet(positions_rad, lock_timeout, *packet)
         return [*packet[0], *positions_rad[6:]]
 
     def return_summary(self):
         if self.return_fallback is not None:
             return f'回零补偿渐退为位置控制：{self.return_warning}'
-        return (f'回零 J4 重力前馈指令：交接 {self.handoff[1][3]:.2f} Nm，'
-                f'末帧 {self.last_sent[1][3]:.2f} Nm')
+        summary = (f'回零 J4 重力前馈指令：交接 {self.handoff[1][3]:.2f} Nm，'
+                   f'末帧 {self.last_sent[1][3]:.2f} Nm')
+        if self.j4_damper is not None:
+            summary += (f'，末段最大减力 {self.j4_damper.peak:.3f} Nm，'
+                        f'末帧减力 {self.j4_damper.trim:.3f} Nm')
+        return summary
 
     def _detach_locked(self):
         self.attached = False
@@ -161,7 +174,7 @@ class GravitySender:
         with self.lock:
             self._detach_locked()
 
-    def _return_command(self, positions_rad, now, weight):
+    def _return_command(self, positions_rad, now, weight, remaining_s):
         position, torque, kp, kd = self.handoff
         if self.return_started is None:
             self.return_started = now
@@ -172,7 +185,11 @@ class GravitySender:
         motors = self.arm.config.motors[:6]
         if self.return_fallback is None:
             try:
-                desired_torque = self.return_gravity()
+                if (self.j4_damper is not None and weight == 1. and remaining_s is not None
+                        and 0. <= remaining_s <= self.j4_damper.WINDOW_S):
+                    desired_torque = self.return_gravity(damper=self.j4_damper, target=positions_rad[3])
+                else:
+                    desired_torque = self.return_gravity()
             except Exception as exc:
                 # Keep the SDK's position return available on loss of model
                 # or feedback. Fade the last *sent* torque only once.

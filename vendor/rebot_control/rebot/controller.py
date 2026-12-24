@@ -1147,7 +1147,9 @@ class ReBotRSMITController:
         frames = chain(plan.samples(), [(zero, 1.)])
         last_dispatch = None
         longest_gap = 0.
-        for commands, weight in frames:
+        # Supported returns include tick zero to reproduce the previous packet.
+        end_tick = plan.handoff_steps + plan.motion_steps
+        for tick, (commands, weight) in enumerate(frames):
             if last_dispatch is not None:
                 remaining = last_dispatch + period - time.perf_counter()
                 time.sleep(remaining if remaining > 0. else period)
@@ -1172,7 +1174,9 @@ class ReBotRSMITController:
                 if support is None:
                     sent = self._send_mit_positions(commands, lock_timeout=timeout)
                 else:
-                    sent = support.send_return(commands, weight=weight, lock_timeout=timeout)
+                    remaining_s = max(0, end_tick - tick) * period
+                    sent = support.send_return(commands, weight=weight, lock_timeout=timeout,
+                                               remaining_s=remaining_s)
             except TimeoutError as error:
                 print(f"[回零] I/O 锁超时，中止回零：{error}")
                 return
