@@ -220,9 +220,16 @@ class ScreenTests(unittest.TestCase):
             stop.assert_called_once_with(return_to_zero=True, wait=True,
                                          position_return_factory=unittest.mock.ANY)
             self.assertTrue(callable(stop.call_args.kwargs['position_return_factory']))
-        arm.control_hz = 10.
-        with patch.object(module, 'time', NS(monotonic=lambda: 0., perf_counter=lambda: 0.,
-                                             sleep=lambda delay: None)), \
+        arm.control_hz = 50.
+        clock = [0.]
+        def advance(delay):
+            clock[0] += delay
+        def snapshot(index):
+            return NS(feedback_age_s=.001, feedback_sequence=round(clock[0]*50),
+                      state=NS(can_id=index, status_code=2, arbitration_id=0, vel=0., pos=0., t_mos=30.))
+        arm.motors = [NS(get_state_snapshot=lambda i=i: snapshot(i)) for i in range(1,7)]
+        with patch.object(module, 'time', NS(monotonic=lambda: clock[0], perf_counter=lambda: clock[0],
+                                             sleep=advance)), \
                 patch.object(arm, '_read_positions_rad', return_value=[.1]*6), \
                 patch.object(arm, '_send_mit_positions') as send:
             arm._safe_return_to_zero()

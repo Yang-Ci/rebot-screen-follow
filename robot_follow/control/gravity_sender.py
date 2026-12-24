@@ -110,6 +110,8 @@ class GravitySender:
                     and self.clock() - self.snapshot[0] <= self.max_age):
                 self.return_gravity = gravity_from_feedback
                 self.handoff = self.last_sent
+                if self.thermal_factory is not None:
+                    self.arm.prepared_return_factory = self.thermal_factory
             else:
                 self._detach_locked()
 
@@ -153,6 +155,33 @@ class GravitySender:
         self._send_packet(positions_rad, lock_timeout, *packet)
         return [*packet[0], *positions_rad[6:]]
 
+    def zero_holder(self):
+        """Keep the final validated MIT gains and support through verification."""
+        _, base, kp, kd = self.last_sent
+        zero = np.zeros(6)
+        trim = np.zeros(6)
+        # Never command past motor zero or increase the model torque. Only
+        # unload a small fraction of static support on the load-bearing axes.
+        cap = np.minimum(.25 * np.abs(base), kp * np.deg2rad(.55))
+
+        def hold(check, locked, timeout):
+            if self.return_fallback is not None:
+                self.send_return(zero, lock_timeout=timeout, weight=1.)
+                return
+            if (not locked and check.new_frame and check.last_valid - check.start >= .10
+                    and max(map(abs, check.angles)) <= 1.5):
+                for i in (1, 2, 3):
+                    if abs(check.speeds[i]) > check.cfg.zero_speed_deg_s:
+                        continue
+                    error = np.sign(base[i]) * check.angles[i]
+                    step = kp[i] * np.deg2rad(.35) * check.dt
+                    if error > check.cfg.zero_tolerance_deg:
+                        trim[i] = min(cap[i], trim[i] + step)
+                    elif error < 0.:
+                        trim[i] = max(0., trim[i] - step)
+            self._send_packet(zero, timeout, zero, base - np.sign(base) * trim, kp, kd)
+        return hold
+
     def return_summary(self):
         if self.return_fallback is not None:
             return f'回零补偿渐退为位置控制：{self.return_warning}'
@@ -167,6 +196,7 @@ class GravitySender:
         self.attached = False
         self.arm._send_mit_positions = self.original
         if self.thermal_factory is not None:
+            self.arm.prepared_return_factory = None
             self.arm.thermal_return_factory = self.previous_factory
             self.thermal_factory = None
 

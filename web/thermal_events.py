@@ -1,12 +1,16 @@
-"""Read controller temperature events without polling motors from the web server."""
+"""Read controller temperature and zero verification events without polling motors from the web server."""
 import re
 
 
 _EVENT = re.compile(rb'\[thermal\] (warning|clear|return|disconnect) (J[1-7]) (\d{1,5}\.\d)')
 
 
+_ZERO = re.compile(rb'^\[zero\] (checking|verified|holding|manual|fault|abort) (.+)$')
+
+
 class ThermalEvents:
     def __init__(self):
+        self.zero = None
         self.path = None
         self.offset = 0
         self.warnings = {}
@@ -15,6 +19,7 @@ class ThermalEvents:
     def read(self, path, running):
         """Read complete records once per session, under RobotProcess.lock."""
         if path != self.path:
+            self.zero = None
             self.path = path
             self.offset = 0
             self.warnings.clear()
@@ -31,6 +36,16 @@ class ThermalEvents:
         except OSError:
             block, end = b'', 0
         for line in block[:end].splitlines():
+            status = _ZERO.match(line)
+            if status:
+                phase, message = status[1].decode(), status[2].decode('utf-8', 'replace')
+                token = None
+                if phase == 'holding':
+                    token, _, message = message.partition(' ')
+                    if not re.fullmatch('[0-9a-f]{32}', token):
+                        continue
+                self.zero = {'phase': phase, 'message': message, 'token': token}
+                continue
             match = _EVENT.search(line)
             if not match:
                 continue

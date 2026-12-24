@@ -27,8 +27,12 @@ class ScreenTemperatureTests(unittest.TestCase):
         self.arm.controller = self.bridge = Mock()
         self.motors = [Mock() for _ in range(6)]
         self.arm.motors = self.motors.copy()
-        for motor in self.motors:
-            motor.get_state.return_value = SimpleNamespace(t_mos=35.)
+        for index, motor in enumerate(self.motors, 1):
+            motor.get_state.return_value = SimpleNamespace(t_mos=35., can_id=index,
+                status_code=2, arbitration_id=0, vel=0., pos=0.)
+            motor.get_state_snapshot.side_effect = lambda m=motor: SimpleNamespace(
+                state=m.get_state.return_value, feedback_age_s=.001,
+                feedback_sequence=m.send_mit.call_count)
             motor.robstride_get_param_f32.return_value = .1
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -69,7 +73,9 @@ class ScreenTemperatureTests(unittest.TestCase):
 
     def test_thermal_and_normal_return_send_identical_support_and_motion(self):
         robot = self.screen_robot()
-        timer = SimpleNamespace(monotonic=lambda: 0., perf_counter=lambda: 0., sleep=lambda dt: None)
+        clock = [0.]
+        timer = SimpleNamespace(monotonic=lambda: clock[0], perf_counter=lambda: clock[0],
+                                sleep=lambda dt: clock.__setitem__(0, clock[0] + dt))
         with patch.object(self.sdk, 'time', timer), patch.object(self.arm, 'stop') as stop:
             robot.stop_from_position_hold()
             self.arm._safe_return_to_zero(stop.call_args.kwargs['position_return_factory'])
@@ -121,6 +127,7 @@ class ScreenTemperatureTests(unittest.TestCase):
 
     def test_return_uses_fresh_mos_cache_and_polls_again_if_stale(self):
         for motor in self.motors:
+            motor.get_state_snapshot.side_effect = None
             motor.get_state_snapshot.return_value = SimpleNamespace(
                 feedback_age_s=.005, state=SimpleNamespace(t_mos=125.))
         self.assertFalse(self.arm._return_overheated())
@@ -132,6 +139,8 @@ class ScreenTemperatureTests(unittest.TestCase):
         self.motors[1].request_feedback.assert_called_once()
 
     def test_hot_reply_is_not_discarded_when_another_axis_is_missing(self):
+        for m in self.motors:
+            m.get_state_snapshot.side_effect = None
         self.motors[0].get_state_snapshot.return_value = None
         self.motors[1].get_state_snapshot.return_value = SimpleNamespace(
             feedback_age_s=.005, state=SimpleNamespace(t_mos=140.))

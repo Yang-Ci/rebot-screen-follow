@@ -192,6 +192,8 @@ class Handler(SimpleHTTPRequestHandler):
                 result = controller.screen_jog(body.get('direction'), body.get('started_at'), body.get('stamp'))
             elif path == '/api/robot/follow':
                 result = controller.follow(body.get('enabled'))
+            elif path == '/api/robot/release-zero':
+                result = controller.release_zero(body.get('token'), body.get('confirm_supported'))
             elif path == '/api/robot/shutdown':
                 result = controller.shutdown()
             else:

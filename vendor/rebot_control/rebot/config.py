@@ -18,6 +18,7 @@ The controller (rebot.controller) does not hardcode any values.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -76,6 +77,16 @@ class ReturnZeroConfig:
 
     # Hold time after reaching zero, unit: seconds. / 到达零点后保持时间，单位：秒。
     settle_time_s: float = 0.30
+    zero_tolerance_deg: float = .30
+    zero_speed_deg_s: float = 1.
+    zero_span_deg: float = .08
+    zero_timeout_s: float = 3.
+
+    def __post_init__(self):
+        if (not all(math.isfinite(v) and v > 0 for v in (
+                self.zero_tolerance_deg, self.zero_speed_deg_s, self.zero_span_deg,
+                self.zero_timeout_s)) or not 0 <= self.settle_time_s < self.zero_timeout_s):
+            raise ValueError('零位确认参数无效')
 
 
 # Default motor configuration for the reBot B601-RS:

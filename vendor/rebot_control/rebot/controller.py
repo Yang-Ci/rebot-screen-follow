@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import math
 import signal
+import secrets
 import threading
 import time
 from collections import deque
@@ -50,6 +51,7 @@ except Exception:
     keyboard = None
 
 from .return_motion import ReturnPlan, minimum_jerk
+from .zero_settle import ZeroSettle
 from .config import (
     DEFAULT_CONFIG_PATH,
     ControllerConfig,
@@ -142,6 +144,8 @@ class ReBotRSMITController:
         self.return_to_zero_requested = True
         self.thermal_return_requested = False
         self.thermal_return_factory = None
+        self.prepared_return_factory = None
+        self.zero_release_requested = None
         self.emergency_disconnect_requested = False
 
         self._return_trace = deque(maxlen=1024)
@@ -1041,6 +1045,8 @@ class ReBotRSMITController:
                 self._safe_return_to_zero(position_return_factory)
 
         except Exception as error:
+            self.last_error = error
+            print(f"[zero] fault 回零未确认，{error}", flush=True)
             print(
                 f"\n[Return-to-zero error / 回零错误] {error}"
             )
@@ -1076,8 +1082,9 @@ class ReBotRSMITController:
         self.last_temperatures = values
         return values
 
-    def _return_overheated(self) -> bool:
-        temperatures = self._return_temperatures()
+    def _return_overheated(self, temperatures=None) -> bool:
+        if temperatures is None:
+            temperatures = self._return_temperatures()
         valid = ((i, temp) for i, temp in enumerate(temperatures) if temp is not None)
         index, hottest = max(valid, key=lambda item: item[1], default=(None, None))
         if hottest is None or hottest < self.temp_disconnect_c:
@@ -1087,12 +1094,21 @@ class ReBotRSMITController:
         print(f"[紧急断开] 回零时 J{index+1} MOS={hottest:.1f}°C，立即中止回零")
         return True
 
+    def _monitor_return_temperature(self):
+        self._report_temperature_alerts(self.last_temperatures)
+        for i, temp in enumerate(self.last_temperatures):
+            if temp is not None and temp >= self.temp_return_zero_c:
+                self.thermal_return_requested = True
+                self._thermal_event("return", self.config.motors[i].motor_id, temp)
+                break
+
     def _safe_return_to_zero(self, position_return_factory=None) -> None:
         """Run a single joint-space plan with optional support and thermal supervision."""
         start_time = time.monotonic()
         thermal = self.thermal_return_requested
-        if thermal and position_return_factory is None:
-            position_return_factory = self.thermal_return_factory
+        if position_return_factory is None:
+            position_return_factory = (self.thermal_return_factory if thermal
+                                       else self.prepared_return_factory)
 
         def record(phase, commands, *, direct=None):
             # Read SDK memory only. The shutdown worker prints after disable.
@@ -1157,9 +1173,11 @@ class ReBotRSMITController:
                 print("[回零] 用户中止回零")
                 return
             now = time.monotonic()
-            if thermal and now >= next_check:
+            if (thermal or self.motor_count == 6) and now >= next_check:
                 if self._return_overheated():
                     return
+                if not self.thermal_return_requested:
+                    self._monitor_return_temperature()
                 next_check = now + 1. / self.telemetry_hz
                 if self.abort_return_event.is_set():
                     return
@@ -1191,7 +1209,10 @@ class ReBotRSMITController:
 
         record("最后零位指令", zero)
         settle = self.config.return_zero.settle_time_s
-        if thermal:
+        if self.motor_count == 6:
+            if not self._verify_zero(support, record, last_dispatch):
+                return
+        elif thermal:
             # The monitoring worker has stopped. Cover the end of the move
             # and the final hold even when it is shorter than a telemetry tick.
             if self._return_overheated():
@@ -1210,6 +1231,85 @@ class ReBotRSMITController:
             print(f"[回零诊断] {support.return_summary()}")
         print("[Return-to-zero / 回零] Zero sent and hold complete, ready to disable"
               " / 已发送零点并完成保持，准备失能")
+
+    def _verify_zero(self, support, record, last_dispatch):
+        """Continue 200 Hz zero packets. Only fresh feedback can authorize normal exit."""
+        cfg = self.config.return_zero
+        zero = [0.] * 6
+        check = ZeroSettle(cfg, time.monotonic())
+        period = 1. / self.control_hz
+        timeout = self._IO_LOCK_SHUTDOWN_TIMEOUT_S
+        send_hold = support.zero_holder() if support is not None else None
+        next_record = next_release = next_check = check.start
+        next_progress = check.start + .25
+        waiting = None
+        print('[zero] checking 六轴零位确认中', flush=True)
+        while True:
+            remaining = last_dispatch + period - time.perf_counter()
+            time.sleep(remaining if remaining > 0. else period)
+            if self.abort_return_event.is_set():
+                print('[zero] abort 已请求中止回零', flush=True)
+                return False
+            now = time.monotonic()
+            if now <= check.start:
+                raise RuntimeError('回零确认时钟无效')
+            samples = [m.get_state_snapshot() for m in self.motors]
+            stable = check.observe(samples, now)
+            if now - check.last_valid > check.LOSS_TIMEOUT:
+                raise RuntimeError(f'回零反馈超过 100 ms 未更新，{check.reason}')
+
+            # Both normal and thermal holds run after the telemetry worker stops.
+            # Check every fresh MOS trip, including while waiting for assistance.
+            temperatures = [self._safe_float(s.state.t_mos) if s is not None
+                            and 0. <= s.feedback_age_s <= check.MAX_AGE else None for s in samples]
+            if self._return_overheated(temperatures):
+                print('[zero] abort 触发高温紧急失能', flush=True)
+                return False
+            if now >= next_check:
+                self.last_temperatures = temperatures
+                if None in temperatures:
+                    if self._return_overheated():
+                        print('[zero] abort 触发高温紧急失能', flush=True)
+                        return False
+                    if None in self.last_temperatures:
+                        raise RuntimeError('零位保持期间无法确认电机温度')
+                if not self.thermal_return_requested:
+                    self._monitor_return_temperature()
+                next_check = now + 1. / self.telemetry_hz
+                if self.abort_return_event.is_set():
+                    print('[zero] abort 已请求中止回零', flush=True)
+                    return False
+
+            if now >= next_progress and not waiting and not stable:
+                print(f'[zero] checking 正在确认 {now - check.start:.1f} 秒 / '
+                      f'{cfg.zero_timeout_s:g} 秒 · {check.reason}', flush=True)
+                next_progress = now + .25
+            if now >= next_record and not waiting:
+                record('零位确认', zero)
+                next_record = now + .02
+            if stable and not waiting and now - check.start <= cfg.zero_timeout_s:
+                angles = [round(v, 3) for v in check.angles]
+                print(f'[zero] verified 六轴已稳定 {cfg.settle_time_s:.2f} 秒，'
+                      f'实测角度 {angles}°，最大速度 {max(map(abs, check.speeds)):.2f}°/s', flush=True)
+                return True
+
+            if now - check.start >= cfg.zero_timeout_s:
+                if self.thermal_return_requested:
+                    raise RuntimeError(f'高温回零未确认到位，{check.reason}，执行保护失能')
+                if waiting is None:
+                    waiting = secrets.token_hex(16)
+                    print(f'[zero] holding {waiting} {check.reason}，仍带电，请扶稳后手动失能', flush=True)
+                if now >= next_release and self.zero_release_requested is not None:
+                    if self.zero_release_requested(waiting):
+                        print('[zero] manual 已收到人工失能确认，未判定回零成功', flush=True)
+                        return False
+                    next_release = now + .05
+
+            last_dispatch = time.perf_counter()
+            if send_hold is None:
+                self._send_mit_positions(zero, lock_timeout=timeout)
+            else:
+                send_hold(check, waiting is not None, timeout)
 
     # -------------------------------------------------------------------------
     # Resource cleanup / 资源清理
@@ -1232,6 +1332,7 @@ class ReBotRSMITController:
                         "所有电机已失能"
                     )
                 except Exception as error:
+                    print('[zero] fault 失能指令失败，请支撑机械臂并检查硬件急停', flush=True)
                     print(
                         f"[Disable / 失能] disable_all failed: {error}"
                         f" / disable_all 失败：{error}"
@@ -1239,6 +1340,7 @@ class ReBotRSMITController:
                 finally:
                     self.io_lock.release()
             else:
+                print('[zero] fault 无法发送失能指令，请支撑机械臂并检查硬件急停', flush=True)
                 print(
                     "[Disable / 失能] io_lock unavailable "
                     "(communication may be stuck), "
