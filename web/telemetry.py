@@ -26,7 +26,12 @@ def read_latest_state(project, controller):
     try:
         with path.open('rb') as f:
             header = f.readline().decode('utf-8')
-            f.seek(max(0, path.stat().st_size - 32768))
+            # The byte window can begin in the middle of a UTF-8 character.
+            # Decode only full records and never interpret the header as data.
+            offset = path.stat().st_size - 32768
+            if offset > f.tell():
+                f.seek(offset)
+                f.readline()
             tail = f.read().decode('utf-8')
         lines = tail.splitlines()
         # Ignore any incomplete trailing record while the recorder is writing.
@@ -40,8 +45,13 @@ def read_latest_state(project, controller):
                 break
         else:
             return {'online': False, 'reason': '等待完整诊断数据'}
+        if row.get('host_time'):
+            elapsed = time.monotonic() - float(row['host_time'])
+            if not 0 <= elapsed <= 3:
+                return {'online': False, 'reason': '诊断采样时间无效或已过期'}
+            age = max(age, elapsed)
         return state_from_row(project, row, age)
-    except (OSError, ValueError, KeyError, csv.Error, UnicodeError):
+    except (OSError, ValueError, KeyError, csv.Error, UnicodeError, StopIteration):
         return {'online': False, 'reason': '诊断数据暂不可用'}
 
 
@@ -66,9 +76,10 @@ def state_from_row(project, row, age):
         # Legacy logs may omit age/rate; preserve their previous interpretation.
         if actual and row.get('fb_age_ms') not in (None, ''):
             try:
-                feedback_age = float(row['fb_age_ms']) / 1000.0 + age
+                delay = float(row['fb_age_ms']) / 1000.0
+                feedback_age = delay + age
                 rate = float(row.get('fb_rate_hz', 0))
-                if (not math.isfinite(feedback_age) or feedback_age < 0 or
+                if (not math.isfinite(feedback_age) or delay < 0 or feedback_age < 0 or
                         not math.isfinite(rate) or rate <= 0 or
                         feedback_age > max(1.0, 3.0 / rate)):
                     actual = False
@@ -78,6 +89,40 @@ def state_from_row(project, row, age):
         following = row.get('following') == '1'
         phase = row.get('phase', '')
         hand = {k: row.get(k, '') for k in ('hand_mode', 'motion_mode', 'hand_source', 'depth_status', 'depth_source')}
+        if hand['hand_mode'] == 'face' and age <= .25:
+            for field in ('face_id', 'face_lock', 'face_distance_m', 'detection_fps', 'fresh_fps', 'frame_expirations', 'target_stale_ms',
+                          'obs_age_ms', 'processing_ms', 'obs_stale', 'ctrl_work_ms', 'prev_skipped_ticks'):
+                try:
+                    value = float(row[field])
+                    if math.isfinite(value):
+                        hand[field] = value
+                except (TypeError, KeyError, ValueError, OverflowError):
+                    continue
+        if actual and age <= .25:
+            for field in ('mos_c', 'torque_nm', 'velocity', 'q_fb_cmd'):
+                try:
+                    six = [float(row[f'{field}_{i}']) for i in range(1, 7)]
+                    if all(math.isfinite(n) for n in six):
+                        hand[field] = six
+                except (TypeError, KeyError, ValueError, OverflowError):
+                    continue
+            try:
+                gap = float(row['table_gap_mm'])
+                if math.isfinite(gap):
+                    hand.update(table_gap_mm=gap, lowest_part=row.get('lowest_part', ''))
+            except (TypeError, KeyError, ValueError, OverflowError):
+                pass
+        if actual and command_valid == '1':
+            fields = ('y_actual_mm', 'y_command_mm', 'y_min_mm', 'y_remaining_mm')
+            try:
+                clearance = {name: float(row[name]) for name in fields}
+                if all(math.isfinite(value) for value in clearance.values()):
+                    hand.update(clearance)
+                    projection = float(row.get('y_per_100mm', 'nan'))
+                    if math.isfinite(projection):
+                        hand['y_per_100mm'] = projection
+            except (TypeError, ValueError, KeyError, OverflowError):
+                pass  # No workspace readout for legacy logs or partial samples.
         gripper = gripper_open_fraction(row)
         # Older logs did not include q_cmd_valid; active control was their only
         # command-validity indication. An explicit zero must never be overridden.
@@ -94,7 +139,7 @@ def state_from_row(project, row, age):
         if not all(math.isfinite(q) for q in joints):
             raise ValueError('nonfinite joints')
         try:
-            offsets = json.loads((project / 'config/joint_offset.json').read_text())['joint_offset_rad']
+            offsets = json.loads((project / 'config/joint_offset.json').read_text(encoding='utf-8'))['joint_offset_rad']
             if len(offsets) != 6 or not all(math.isfinite(float(x)) for x in offsets):
                 raise ValueError('invalid offsets')
             model_joints = [q + float(offset) for q, offset in zip(joints, offsets)]

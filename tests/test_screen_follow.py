@@ -52,6 +52,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(result.pixel, (70, 50))
         self.assertAlmostEqual(result.track['x3d'], .16)
         far = np.full_like(depth, 1700)
+        pipeline.reset()  # independent scene, not a 90 cm jump between two frames
         self.assertAlmostEqual(pipeline.process(image, far, .001).track['z3d'], 1.7, places=5)
         self.assertEqual(get_median_depth(far, .001, 70, 50), 0)
         for invalid in (None, depth[:50], depth * 0, np.full_like(depth, 2100)):
@@ -68,7 +69,7 @@ class ScreenTests(unittest.TestCase):
         def observe(faces, a, b, now):
             detector.process.return_value.detections = faces
             depth[:, :50], depth[:, 50:] = a, b
-            with patch('robot_follow.perception.face.time.perf_counter', return_value=now):
+            with patch('robot_follow.perception.face.time.monotonic', return_value=now):
                 return pipeline.process(image, depth, .001)
 
         first = observe([left, right], 1350, 850, 1.)
@@ -77,13 +78,15 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(first.track['others'], ((20, 50, 20, 20),))
         self.assertIn('2 张脸', face_status(first.track, False))
         self.assertEqual(observe([right, left], 820, 850, 1.03).pixel, (80, 50))
-        self.assertEqual(observe([left, right], 710, 850, 1.06).pixel, (20, 50))
+        self.assertEqual(observe([left, right], 710, 850, 1.06).pixel, (80, 50))
+        self.assertEqual(observe([left, right], 710, 850, 1.10).pixel, (80, 50))
+        self.assertEqual(observe([left, right], 710, 850, 1.16).pixel, (20, 50))
         # Do not turn towards someone behind the target during a brief miss.
-        gap = observe([right], 0, 850, 1.09)
+        gap = observe([right], 0, 850, 1.19)
         self.assertIsNone(gap.track)
         self.assertFalse(gap.face_missing)
-        self.assertEqual(observe([left, right], 700, 850, 1.12).pixel, (20, 50))
-        self.assertEqual(observe([right], 0, 850, 1.30).pixel, (80, 50))
+        self.assertEqual(observe([left, right], 700, 850, 1.22).pixel, (20, 50))
+        self.assertEqual(observe([right], 0, 850, 1.40).pixel, (80, 50))
         pipeline.reset()
         self.assertEqual(observe([left, right], 0, 1400, 1.31).pixel, (80, 50))
         self.assertEqual(observe([left, right], 0, 2100, 1.35).track['z3d'], 0)
@@ -178,7 +181,8 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(screen.update([.35, 0., 1.], .8, 1/30, 1.).any())
 
     def test_ik_and_loss_hold_once(self):
-        robot = Mock()
+        robot = Mock(q_min=np.full(6, -2.), q_max=np.full(6, 2.))
+        robot.get_command_pos.return_value = np.zeros(6)
         context = NS(robot=robot, compute_tcp_fk_and_jacobian=Mock(
             return_value=(np.array([0., 0., .3]), np.eye(3), np.eye(6))), t_tcp_camera=np.eye(4))
         settings = NS(target_stale_s=.12, max_vel_angular=1., max_vel_joint=1., workspace_min=np.full(3, -1.),

@@ -27,7 +27,8 @@ class HomeResult:
 
 def initialize_home(robot: RobotControl, home: np.ndarray, options: HomeOptions,
                     validate_recovery: Callable, tcp_kinematics: Callable,
-                    cancel_requested: Callable[[], bool] | None = None) -> HomeResult:
+                    cancel_requested: Callable[[], bool] | None = None,
+                    *, screen_geometry=None) -> HomeResult:
     """Verify feedback, move to HOME and establish the fixed orientation."""
     current = robot.get_current_pos()
     command = robot.get_command_pos()
@@ -55,6 +56,11 @@ def initialize_home(robot: RobotControl, home: np.ndarray, options: HomeOptions,
         print(f'[HOME] 最小雅可比奇异值 {singular[-1]:.5f}；'
               '近限位模式使用低关节速度', flush=True)
     speed = 4.0 if near_limit else options.speed_deg_s
+    if screen_geometry is not None:
+        def fk(q):
+            return tcp_kinematics(robot, q)
+        for start in (current, command):
+            screen_geometry.check_sweep(fk, start, command_home)
     robot.move_to_joints(command_home, speed_deg_s=speed,
                          timeout=25.0 if near_limit else 15.0,
                          synchronized_home=True, cancel_requested=cancel_requested,
@@ -66,6 +72,8 @@ def initialize_home(robot: RobotControl, home: np.ndarray, options: HomeOptions,
     time.sleep(0.5)
     actual_home = robot.get_current_pos()
     error = verify_home_joint_position(actual_home, home, tolerance)
+    if screen_geometry is not None:
+        screen_geometry.check_sweep(fk, actual_home, actual_home)
     if near_limit and actual_home[1] < near_limit_j2_floor(home[1], robot.q_min[1]):
         raise RuntimeError('HOME 实际 J2 低于模型安全下界')
     print(f'[HOME] 实际关节误差（度）: {np.round(error, 2).tolist()}')

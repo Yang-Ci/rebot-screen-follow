@@ -15,7 +15,7 @@ class RunControl:
     hand_conflict: bool = False
 
     def start_following(self, enabled, *, gesture=False):
-        if enabled and not (self.hand_conflict or self.servo_failed or self.returning_home):
+        if enabled and not (self.quit_requested.is_set() or self.hand_conflict or self.servo_failed or self.returning_home):
             if not gesture or self.gesture_start_allowed:
                 self.following = True
                 self.gesture_start_allowed = False
@@ -28,3 +28,27 @@ class RunControl:
                 self.gesture_start_allowed = False
         elif single_hand_ready:
             self.hand_conflict = False
+
+
+def apply_servo_commands(context):
+    """Apply ordered requests between ticks. Return False during shutdown."""
+    while not context.web_commands.empty():
+        requested = context.web_commands.get_nowait()
+        with context.lock:
+            if requested == 'shutdown':
+                context.control.quit_requested.set()
+            if requested and requested != 'shutdown':
+                context.control.start_following(context.follow_enabled, gesture=requested == 'gesture')
+            else:
+                context.control.following = False
+                context.control.gesture_start_allowed = False
+    if context.control.quit_requested.is_set():
+        with context.lock:
+            context.control.following = False
+    if context.robot.is_stopping():
+        with context.lock:
+            context.control.following = False
+            context.control.quit_requested.set()
+        print('[安全] 控制器正在停机，退出跟随', flush=True)
+        return False
+    return True

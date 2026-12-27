@@ -8,7 +8,7 @@ const labels=arm.pose.map((_,i)=>{
   cell.append('J'+(i+1),value);$('joints').append(cell);return value;
 });
 let source='manual', target={x:.57,y:.45}, tracking=false, pending=null, previous=performance.now();
-let face=null, count=0, filtered=null, demoStart=null, lastOutside=0, lastGateFrame=-1;
+let face=null, bystanders=[], count=0, filtered=null, demoStart=null, lastOutside=0, lastGateFrame=-1;
 let stream=null, worker=null, epoch=0, busy=false, lastResult=0, lastVideo=-1;
 const velocity=new V();
 let timing=new FaceTiming();
@@ -41,7 +41,8 @@ function expireFace() {
 function manual(note=initialNote) {
   epoch++;worker?.terminate();worker=null;
   stream?.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;video.hidden=true;
-  busy=false;face=null;count=0;lastVideo=-1;lastResult=0;lastFaceTime=null;
+  $('simLegend').hidden=false;
+  busy=false;face=null;bystanders=[];count=0;lastVideo=-1;lastResult=0;lastFaceTime=null;
   timing=new FaceTiming();
   sampleStart=samples=singles=widthSum=delaySum=0;
   $('detectionStats').hidden=true;
@@ -52,6 +53,7 @@ function manual(note=initialNote) {
 function cameraMode(){return source==='camera'||source==='loading';}
 async function startCamera() {
   manual();const id=epoch;source='loading';target=null;
+  $('simLegend').hidden=true;
   $('title').textContent='电脑摄像头';$('start').textContent='取消启动';
   $('note').textContent='请允许访问摄像头，正在加载本地人脸模型…';
   try {
@@ -66,13 +68,13 @@ async function startCamera() {
     worker.onerror=()=>{if(id===epoch)manual('识别程序加载失败，请检查本地服务。');};
     worker.onmessage=({data})=>{
       if(id!==epoch)return;
-      if(data.type==='error'){manual('人脸模型错误：'+data.message);return;}
+      if(data.type==='error'){manual('请检查浏览器模型，运行 python tools/install_models.py --only browser。'+data.message);return;}
       if(data.type==='ready'){
         timing.replyAt=performance.now();
         source='camera';$('start').textContent='关闭摄像头';
         $('detectionStats').hidden=false;
         $('detectionStats').textContent='正在统计单脸检出率…';
-        $('note').textContent='自然坐着即可，轻微晃动不会反复调整。向一侧移动，让蓝点越过虚线圈即可触发转向。';return;
+        $('note').textContent='向一侧移动并保持片刻，屏幕就会转向。多人入镜时显示所有人脸框，模拟器暂停转向。';return;
       }
       busy=false;
       if(data.time<=lastResult)return;
@@ -82,6 +84,7 @@ async function startCamera() {
       reportDetection(received,b,received-data.time);
       if(lastFaceTime!==null && timing.expired(received))expireFace();
       const accepted=timing.update(data.time,received,!!b && count===1);
+      bystanders=count>1 && !timing.delayed ? data.boxes??[] : [];
       if(count>1){
         expireFace();hold();return;
       }
@@ -146,20 +149,29 @@ function circle(x,y,r,color,fill=false){
   if(fill)ctx.fill();else ctx.stroke();
 }
 function paint(w,h,f,n,limit){
-  // Inverse of the target ray below, in the same mirrored preview coordinates.
-  const cx=w/2-n.y*f/n.z,cy=h/2-n.x*f/n.z;
   ctx.clearRect(0,0,w,h);ctx.lineWidth=1.5;
-  if(!cameraMode()){
-    ctx.fillStyle='#35463e';
-    for(let x=w/2%20;x<w;x+=20)for(let y=h/2%20;y<h;y+=20)ctx.fillRect(x,y,1.5,1.5);
+  if(cameraMode()){
+    if(face){
+      ctx.strokeStyle='#75baff';
+      ctx.strokeRect((face.x-face.w/2)*w,(face.y-face.h/2)*h,face.w*w,face.h*h);
+    }else if(bystanders.length && performance.now()-lastResult<=FaceTiming.MAX_DELAY_MS){
+      const sx=w/video.videoWidth, sy=h/video.videoHeight;
+      ctx.strokeStyle='#c8d1d6';
+      for(const b of bystanders){
+        ctx.strokeRect(w-(b.originX+b.width)*sx,b.originY*sy,b.width*sx,b.height*sy);
+      }
+    }
+    return;
   }
-  ctx.setLineDash([5,4]);circle(cx,cy,Math.tan(limit)*f,'#c3e963');
-  ctx.setLineDash([]);circle(cx,cy,Math.tan(limit/4)*f,'#75e1ce');
+  // The manual simulator uses a draggable target and heading guides.
+  const cx=w/2-n.y*f/n.z,cy=h/2-n.x*f/n.z;
+  ctx.fillStyle='#36435b';
+  for(let x=w/2%20;x<w;x+=20)for(let y=h/2%20;y<h;y+=20)ctx.fillRect(x,y,1.5,1.5);
+  ctx.setLineDash([5,4]);circle(cx,cy,Math.tan(limit)*f,'#68acff');
+  ctx.setLineDash([]);circle(cx,cy,Math.tan(limit/4)*f,'#48d5c1');
   if(target){
-    const marker=face||target, x=marker.x*w,y=marker.y*h;
-    ctx.strokeStyle='#75baff';
-    if(face)ctx.strokeRect(x-face.w*w/2,y-face.h*h/2,face.w*w,face.h*h);
-    else {circle(x,y,17,'#68aeff38',true);circle(x,y,12,'#7abfff');}
+    const x=target.x*w,y=target.y*h;
+    circle(x,y,17,'#68aeff38',true);circle(x,y,12,'#7abfff');
     circle(x,y,7,'#68aeff',true);
   }
   circle(cx,cy,4,'white',true);

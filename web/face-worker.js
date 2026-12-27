@@ -12,8 +12,10 @@ self.onmessage = async ({data}) => {
       self.postMessage({type:'ready'});
     } else {
       const {detections} = detector.detectForVideo(data.bitmap, data.time);
-      self.postMessage({type:'frame', count:detections.length,
-        box:detections.length === 1 ? detections[0].boundingBox : null, time:data.time});
+      // Keep the simulator's single-target input separate from the overlay.
+      const boxes=detections.map(d=>d.boundingBox).filter(Boolean);
+      self.postMessage({type:'frame',count:detections.length,boxes,
+        box:detections.length===1 ? boxes[0]??null : null,time:data.time});
     }
   } catch (e) {
     self.postMessage({type:'error', message:e.message});

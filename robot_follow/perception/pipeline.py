@@ -26,6 +26,7 @@ class HandFrame:
     world_landmarks: Any = None
     conflict: str = ''
     face_missing: bool = False
+    other_faces: tuple = ()  # Preview only, even when no target is selected.
 
 
 class HandPipeline:

@@ -146,7 +146,7 @@ _JOINT_OFFSET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # Only FK, dynamics and visualization use the model alignment.
 _cal = {}
 if os.path.exists(_JOINT_OFFSET_FILE):
-    with open(_JOINT_OFFSET_FILE) as _f:
+    with open(_JOINT_OFFSET_FILE, encoding="utf-8") as _f:
         _cal = _json.load(_f)
         JOINT_OFFSET = np.asarray(_cal['joint_offset_rad'], dtype=float)
         if JOINT_OFFSET.shape != (6,) or not np.isfinite(JOINT_OFFSET).all():
@@ -204,6 +204,11 @@ class _ArmIO:
             from dataclasses import replace
             from rebot import load_config
             config = load_config()
+            if 'REBOT_CAN_CHANNEL' in os.environ:
+                channel = os.environ['REBOT_CAN_CHANNEL'].strip()
+                if not channel:
+                    raise ValueError('REBOT_CAN_CHANNEL 不能为空')
+                config = replace(config, channel=channel)
             motors = tuple(m for m in config.motors if m.motor_id != 7)
             if [m.motor_id for m in motors] != list(range(1, 7)):
                 raise ValueError('屏幕模式需要按顺序配置 J1–J6')
@@ -394,7 +399,16 @@ class RebotAdapter:
         return actual, stamp, samples
 
     def get_cached_feedback(self):
-        actual, stamp, _ = self._joint_snapshot(require_running=self.six_axis)
+        actual, stamp, samples = self._joint_snapshot(require_running=self.six_axis)
+        if self.six_axis:
+            # Reuse the very same six MIT replies. Never query extra registers
+            # or turn unavailable drive channels into a fabricated zero.
+            health = {}
+            for key, attr in (('mos_c', 't_mos'), ('torque_nm', 'torq')):
+                values = tuple(getattr(s.state, attr, None) for s in samples)
+                if all(isinstance(v, (int, float, np.floating)) and np.isfinite(v) for v in values):
+                    health[key] = values
+            self._last_cached_health = stamp, health
         command = self.get_command_pos()
         if not np.all(np.isfinite(command)) or time.monotonic() - stamp > 0.040:
             raise RuntimeError('关节反馈缓存无效或过期')

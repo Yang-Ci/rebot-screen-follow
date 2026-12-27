@@ -10,7 +10,8 @@ class MotorFeedbackFault(RuntimeError):
 def verify_home_joint_position(actual, target, tolerance_deg=2.0):
     actual = np.asarray(actual, dtype=float)
     target = np.asarray(target, dtype=float)
-    if actual.shape != (6,) or target.shape != (6,) or not np.all(np.isfinite(actual)):
+    if (actual.shape != (6,) or target.shape != (6,)
+            or not np.all(np.isfinite(actual)) or not np.all(np.isfinite(target))):
         raise RuntimeError('HOME 关节反馈无效')
     error_deg = np.rad2deg(actual - target)
     tolerance = np.broadcast_to(np.asarray(tolerance_deg, dtype=float), (6,))

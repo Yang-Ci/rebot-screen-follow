@@ -11,6 +11,7 @@ class RuntimeResources:
     """Release acquired resources exactly once, including on startup failure."""
 
     def __init__(self):
+        self.windows_commands = None
         self.camera = None
         self.detector = None
         self.robot = None
@@ -125,5 +126,7 @@ class RuntimeResources:
             if self.original_sigint_handler is not None:
                 attempt('恢复中断信号',
                         lambda: signal.signal(signal.SIGINT, self.original_sigint_handler))
+        if self.windows_commands is not None:
+            attempt('关闭控制通道', self.windows_commands.close)
         print('程序退出')
         return errors

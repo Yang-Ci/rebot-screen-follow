@@ -5,15 +5,21 @@ import math
 import os
 from pathlib import Path
 
+from robot_follow.runtime.screen_jog import DEFAULT_JOG_SPEED_CM_S, validate_jog_speed_cm_s
+
 HOME_SPEED_LIMIT_DEG_S = math.degrees(0.5)  # DigitalTwin safe_home max_vel in rad/s
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description="手掌跟随 + 捏合抓取 一体程序")
+    p = argparse.ArgumentParser(description="六轴屏幕跟随或腕部相机手掌跟随")
     p.add_argument("--screen-follow", action="store_true",
                    help="六轴屏幕跟随（已拆 J7），最近的有效人脸持续偏离中心时转向")
+    p.add_argument("--screen-center", action="store_true",
+                   help="按已核对的屏幕中心和 RGB 光心偏移校正 D435i 人脸视线")
+    p.add_argument("--jog-speed-cm-s", type=float, default=DEFAULT_JOG_SPEED_CM_S,
+                   help="屏幕模式 W/S 手动进退速度上限（cm/s），默认 %(default)s")
     p.add_argument("--face-trigger-deg", type=float, default=12.,
                    help="屏幕跟随启动偏角，默认 12°，停止偏角为其四分之一")
     p.add_argument("--compliant-follow", action="store_true",
@@ -29,8 +35,9 @@ def parse_args(argv=None):
                         "不传则用 follow.yaml 的 follow.gain_x")
     p.add_argument("--max-vel", type=float, default=None,
                    help="最大末端线速度 m/s；不传则用 follow.yaml 的 follow.max_vel")
-    p.add_argument("--camera", choices=["gemini2", "gemini305", "gemini336", "d435i"], default="gemini2",
-                   help="相机型号：gemini2（默认）、gemini305、gemini336 或 d435i")
+    p.add_argument("--camera", choices=["gemini2", "gemini305", "gemini336", "d435i"], default=None,
+                   help="相机型号，屏幕默认 d435i，传统手掌模式默认 gemini2")
+    p.add_argument("--camera-serial", help="指定相机序列号，多台 D435i 同时连接时使用")
     p.add_argument("--gemini2-urdf-pose", action="store_true",
                    help="兼容旧命令：Gemini 336 使用 URDF 名义相机位姿")
     p.add_argument("--home-j34-tolerance", type=float, default=2.0, metavar="DEG",
@@ -42,7 +49,7 @@ def parse_args(argv=None):
     p.add_argument("--keep-gripper-position", action="store_true",
                    help="与 --no-gripper 一起使用：保持夹爪当前位置")
     p.add_argument("--ir-emitter", choices=["auto", "on", "off"], default="auto",
-                   help="红外投影：auto=纯视觉时关闭；on=保留投影；off=关闭（仅 --no-arm）")
+                   help="仅无彩色传感器的红外回退模式使用，auto 在纯视觉时关闭投影，off 仅支持 --no-arm")
     p.add_argument("--fps", type=int, default=None,
                    help="相机帧率，默认取 config/follow.yaml 的 follow.fps；"
                         "Gemini2 支持 60，高速跟随建议 60")
@@ -69,17 +76,30 @@ def parse_args(argv=None):
                    help="纯视觉演练：不连接机械臂，只验证检测与映射")
     p.add_argument("--home-file", default=None,
                    help="使用指定的 HOME JSON；默认使用 config/home_pose.json")
+    p.add_argument("--home-revision", help=argparse.SUPPRESS)
     p.add_argument("--allow-home-limit-recovery", action="store_true",
                    help="允许从软限位外向内移动到近限位 J2 HOME（需先确认路径安全）")
     p.add_argument("--home-j2-command-offset", type=float, default=0.0, metavar="DEG",
                    help="近限位 HOME 的 J2 指令补偿（0~2°）；实际到位仍按示教角检查")
     p.add_argument("--headless", action="store_true",
-                   help="无窗口模式（SSH/远程场景；按 q 键或 Ctrl+C 退出）")
+                   help="无窗口模式，纯视觉按 Ctrl+C 退出")
     p.add_argument("--web-control", action="store_true",
                    help="由本机网页进程接收跟随启停信号，键盘快捷键由网页处理")
     p.add_argument("--web-auto-follow", action="store_true",
                    help="已停用：HOME 到位后需要主动启动跟随")
     args = p.parse_args(argv)
+    if args.home_revision is not None and not args.home_file:
+        p.error("--home-revision 需要指定 --home-file")
+    if args.camera is None:
+        args.camera = "d435i" if args.screen_follow else "gemini2"
+    if args.camera_serial is not None and (args.web_control or not args.camera_serial.strip()):
+        p.error("--camera-serial 仅用于命令行，网页模式请从相机列表选择")
+    try:
+        validate_jog_speed_cm_s(args.jog_speed_cm_s)
+    except ValueError as exc:
+        p.error(str(exc))
+    if args.screen_center and (not args.screen_follow or args.camera != 'd435i'):
+        p.error("--screen-center 仅用于 D435i 六轴屏幕模式")
     if args.screen_follow:
         if args.compliant_follow or args.no_follow or args.allow_home_limit_recovery:
             p.error("屏幕模式仅支持普通 HOME，不兼容柔顺或关闭跟随")

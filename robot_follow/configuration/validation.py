@@ -109,7 +109,8 @@ def validate_follow_cfg(cfg):
     ws = cfg["workspace"]
     lower = np.asarray(ws["min"], dtype=np.float64)
     upper = np.asarray(ws["max"], dtype=np.float64)
-    if lower.shape != (3,) or upper.shape != (3,) or np.any(lower >= upper):
+    if (lower.shape != (3,) or upper.shape != (3,) or not np.all(np.isfinite(lower))
+            or not np.all(np.isfinite(upper)) or np.any(lower >= upper)):
         raise ValueError("follow.yaml 配置错误: workspace min/max 必须为递增的三维边界")
     if not 0.10 <= ws["max_radius"] <= 0.42:
         raise ValueError("follow.yaml 配置错误: workspace.max_radius 须在 0.10~0.42m，"

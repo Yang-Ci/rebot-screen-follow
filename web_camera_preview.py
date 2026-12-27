@@ -7,7 +7,20 @@ import time
 import cv2
 import numpy as np
 
+from robot_follow.presentation.face_overlay import draw_face_boxes
+from robot_follow.presentation.frame_metadata import label_preview
 from robot_follow.presentation.stabilization import PreviewStabilizer
+
+
+def _publish_file(temporary, path):
+    """A Windows HTTP reader may still hold the previous frame open."""
+    try:
+        os.replace(temporary, path)
+    except PermissionError:
+        if os.name != 'nt':
+            raise
+        return False
+    return True
 
 
 def compose_depth_preview(color, depth, depth_scale):
@@ -50,7 +63,8 @@ class CameraPreviewWriter:
         self.thread = threading.Thread(target=self._run, name='camera-preview', daemon=True)
         self.thread.start()
 
-    def submit(self, frame, depth=None, depth_scale=None, *, face=None, other_faces=()):
+    def submit(self, frame, depth=None, depth_scale=None, *, face=None, other_faces=(),
+               face_boxes=(), observed_at=None, turns=0):
         now = time.monotonic()
         if self.capture_started is None:
             self.capture_started = now
@@ -66,7 +80,7 @@ class CameraPreviewWriter:
         try:
             self.frames.put_nowait((frame.copy(),
                                     None if depth is None else depth.copy(),
-                                    depth_scale, self.capture_fps, now, face, other_faces))
+                                    depth_scale, self.capture_fps, now, face, other_faces, face_boxes, observed_at, turns))
         except queue.Full:
             pass
 
@@ -74,7 +88,8 @@ class CameraPreviewWriter:
         temporary = self.path + '.tmp'
         while not self.stop_event.is_set():
             try:
-                frame, depth, depth_scale, capture_fps, stamp, face, other_faces = self.frames.get(timeout=.2)
+                (frame, depth, depth_scale, capture_fps, stamp, face, other_faces,
+                 face_boxes, observed_at, turns) = self.frames.get(timeout=.2)
             except queue.Empty:
                 continue
             try:
@@ -83,27 +98,20 @@ class CameraPreviewWriter:
                     frame = self.stabilizer.render(frame)
                     if depth is not None and depth.ndim == 2 and depth.size:
                         depth = self.stabilizer.render(depth, depth=True)
-                for u, v, w, h in other_faces:
-                    cv2.rectangle(frame, (u-w//2, v-h//2), (u+w//2, v+h//2),
-                                  (185, 185, 185), 1, cv2.LINE_AA)
-                if face is not None:
-                    u, v, w, h, valid = face
-                    color = (255, 178, 76) if valid else (62, 180, 250)
-                    cv2.rectangle(frame, (u-w//2, v-h//2), (u+w//2, v+h//2), color, 2, cv2.LINE_AA)
-                    cv2.circle(frame, (u, v), 12, (32, 45, 59), -1, cv2.LINE_AA)
-                    cv2.circle(frame, (u, v), 10, color, -1, cv2.LINE_AA)
-                    cv2.circle(frame, (u+3, v-3), 3, (255, 245, 231), -1, cv2.LINE_AA)
+                draw_face_boxes(frame, face, other_faces)
                 preview = compose_depth_preview(frame, depth, depth_scale)
                 ok, encoded = cv2.imencode('.jpg', preview, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ok and not self.stop_event.is_set():
-                    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_BINARY', 0), 0o600)
                     with os.fdopen(fd, 'wb') as output:
-                        output.write(encoded.tobytes())
-                    os.replace(temporary, self.path)
+                        output.write(label_preview(encoded.tobytes(), face_boxes, frame.shape[1],
+                                                   frame.shape[0], observed_at, turns))
+                    if not _publish_file(temporary, self.path):
+                        continue
                     if capture_fps is not None:
                         with open(self.path + '.fps.tmp', 'w', encoding='ascii') as output:
                             output.write(f'{capture_fps:.1f}')
-                        os.replace(self.path + '.fps.tmp', self.path + '.fps')
+                        _publish_file(self.path + '.fps.tmp', self.path + '.fps')
             except Exception as exc:
                 print(f'[网页相机] 预览写入失败: {exc}', flush=True)
                 break

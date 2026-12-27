@@ -1,0 +1,7 @@
+# D435i screen mode (YuNet), Python 3.10–3.12. No Orbbec or gripper SDK required.
+# Install the macOS camera binding and Windows Pinocchio separately (docs/platforms.md).
+numpy>=1.24,<2.4
+PyYAML>=6,<7
+opencv-contrib-python>=4.10,<5
+scipy>=1.10,<2
+pyrealsense2>=2.59,<3 ; sys_platform == "win32" or sys_platform == "linux"

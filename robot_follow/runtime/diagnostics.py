@@ -15,12 +15,13 @@ DIAG_FIELDS = [
     "kf_valid", "ff_moving", "hold_latch", "slow_active", "static_hold",
     "lead_weight",
     "lead_raw_s", "lead_s", "obs_age_ms", "processing_ms", "ctrl_work_ms",
-    "overrun", "error_norm", "target_x", "target_y", "target_z",
+    "overrun", "prev_skipped_ticks", "camera_roll_deg", "error_norm", "target_x", "target_y", "target_z",
     "kv_x", "kv_y", "kv_z", "compensated_palm_speed", "stationary_joint_hold",
     "joint_speed", "q_cmd_valid", "q_cmd_1", "q_cmd_2", "q_cmd_3",
     "q_cmd_4", "q_cmd_5", "q_cmd_6", "kf_q_scale_x", "kf_q_scale_y",
     "kf_q_scale_z", "ff_taper_now", "ff_approach_speed", "ff_scale",
     "fb_valid", "fb_time", "fb_age_ms", "fb_read_ms", "fb_rate_hz", "tracking_err_max",
+    "y_actual_mm", "y_command_mm", "y_min_mm", "y_remaining_mm", "y_per_100mm",
     "q_act_1", "q_act_2", "q_act_3", "q_act_4", "q_act_5", "q_act_6",
     "q_fb_cmd_1", "q_fb_cmd_2", "q_fb_cmd_3", "q_fb_cmd_4", "q_fb_cmd_5",
     "q_fb_cmd_6", "hw_time_used", "error",
@@ -30,6 +31,10 @@ DIAG_FIELDS = [
     "ref_x_m", "ref_y_m", "ref_z_m", "tcp_x_m", "tcp_y_m", "tcp_z_m", "task_peak_nm", "tracking_error_m", "reference_tracking",
     "palm_brake_scale", "optical_flow_speed_scale",
     "goal_x_m", "goal_y_m", "goal_z_m", "coasting", "obs_quality", "goal_rejects",
+    "detection_fps", "fresh_fps", "frame_expirations", "target_stale_ms",
+    "face_id", "face_lock", "aim_x", "aim_y", "aim_z", "face_distance_m", "table_gap_mm", "lowest_part",
+    "roll_seq", "roll_done_at", "display_turn",
+    *(f"{name}_{i}" for name in ("mos_c", "torque_nm", "velocity") for i in range(1, 7)),
 ]
 
 
@@ -182,6 +187,9 @@ class ActualFeedbackSampler:
                 "source": "cache" if self.cached else "direct",
             }
             if self.cached:
+                health = getattr(self.robot, "_last_cached_health", None)
+                if isinstance(health, tuple) and len(health) == 2 and health[0] == stamp:
+                    snapshot.update(health[1])
                 cached_vel = getattr(self.robot, "_last_cached_velocity", None)
                 if (isinstance(cached_vel, tuple) and len(cached_vel) == 2
                         and cached_vel[0] == stamp):

@@ -1,0 +1,87 @@
+/* Preflight and live data use the same footprint in the left column. */
+.aim-option, #faceChoice,.assist, .health summary,.plan summary {
+  display:flex;gap:9px;align-items:center;font-size:13px
+}
+.aim-option{cursor:pointer;margin-top:6px}
+.aim-option:has(:disabled){color:var(--muted);cursor:default}
+.aim-option small,#selectHint,.assist p,.plan p,.health p,#feedbackSummary{
+  display:block;color:var(--muted);font-size:12px;line-height:1.5
+}
+.aim-option small{margin-top:1px}
+#faceChoice,.assist{margin-top:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px}
+#faceChoice label,.assist label{flex:none}
+#faceChoice select,.assist select{min-width:0;flex:1;max-width:240px;min-height:36px;padding:5px 8px;font-size:13px}
+#faceChoice button,.assist button{min-height:36px;padding:6px 10px;border-radius:10px;background:var(--accent-wash);color:var(--accent)}
+#view:has(canvas:focus-visible){outline:3px solid var(--accent);outline-offset:3px}
+#selectHint{width:100%;margin-top:-3px}
+.assist select{max-width:115px}
+.assist p{flex:1 1 235px}
+.assist button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.assist .pressed:enabled{color:#fff;background:var(--primary)}
+.plan,.health{padding-block:18px;container-type:inline-size;font-variant-numeric:tabular-nums}
+.strokes,.vitals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-block:14px 12px}
+.strokes>div,.vitals>div{display:grid;gap:4px}
+.strokes span,.strokes small,.vitals span{color:var(--muted);font-size:12px}
+.strokes strong,.vitals strong{font-weight:600;font-size:clamp(16px,3cqw,20px);letter-spacing:-.025em}
+.strokes div div{height:4px;border-radius:4px;background:var(--track);margin-block:3px}
+.strokes i{display:block;width:100%;height:100%;border-radius:inherit;background:var(--accent);
+  transform-origin:left;transition:transform .2s ease-out}
+.strokes small{font-size:11px}
+.health .warn{color:var(--warm)}
+.health summary,.plan summary{justify-content:space-between;padding-block:10px;font-weight:550;list-style:none}
+.health summary::-webkit-details-marker,.plan summary::-webkit-details-marker{display:none}
+.health summary::after,.plan summary::after{content:"";width:7px;height:7px;transform:rotate(45deg);border:solid var(--muted);border-width:0 1.5px 1.5px 0;margin:0 3px 4px}
+.health details[open] summary::after,.plan details[open] summary::after{transform:rotate(225deg);margin-block:4px 0}
+#compareHomes{border-top:1px solid var(--line);margin:12px 0 -5px}
+#compareProgress{margin-left:auto;font-size:12px;color:var(--muted)}
+#homeRows{display:grid;gap:8px;margin-block:10px}
+#homeRows button{display:grid;grid-template-columns:minmax(100px,1.8fr) repeat(4,1fr);gap:6px 12px;text-align:left;padding:12px 14px}
+#homeRows strong{font-size:14px;font-weight:600;overflow-wrap:anywhere}
+#homeRows span,#homeRows small{font-weight:400;font-size:12px;color:var(--muted)}
+#homeRows small{grid-column:1/-1;grid-row:2}
+#homeRows b{color:var(--ink);font-size:14px}
+#homeRows [aria-pressed=true]{background:var(--accent-wash);border-color:var(--accent);color:var(--accent)}
+@container (max-width:570px){
+  #homeRows button{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+  #homeRows strong{grid-column:1/-1}
+  #homeRows b{display:block}
+  #homeRows small{grid-row:3}
+}
+.health details{border-top:1px solid var(--line)}
+#feedbackSummary{margin-left:auto;font-weight:400}
+.health table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;margin-bottom:10px}
+.health th,.health td{padding:5px 3px;border-bottom:1px solid var(--line)}
+.health th{font-size:12px;font-weight:500;color:var(--muted)}
+.health th:first-child{text-align:left}
+.health thead{background:var(--soft)}
+@media(min-width:811px){
+  .live:has(#controls:not([hidden])) .right-stack{
+    align-self:start;position:sticky;top:12px;width:100%
+  }
+  .live:has(#controls:not([hidden])) .right-stack #view{
+    flex:none;height:clamp(235px,calc(100svh - 558px),430px)
+  }
+  .live:has(#controls:not([hidden])) .right-stack .simulation .stage{
+    min-height:clamp(260px,calc(100svh - 420px),500px)
+  }
+  .live:has(#controls:not([hidden])) .left-stack .camera-card #view{
+    min-height:clamp(280px,calc(100svh - 595px),470px)
+  }
+}
+@media(min-width:811px) and (max-height:900px){
+  .plan,.health{padding-block:14px}
+  .strokes,.vitals{margin-block:10px 8px}
+  .aim-option{margin-block:3px}
+}
+@media(max-width:810px){
+  .live .plan{order:4}
+  .live .health{order:5}
+  .plan,.health{padding-block:16px}
+}
+@container (max-width:400px){
+  .strokes,.vitals{gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .plan .head,.health .head{flex-wrap:wrap;gap:7px}
+  .strokes>div{grid-template-columns:1fr auto;align-items:center;gap:3px}
+  .strokes div div,.strokes small{grid-column:1/-1}
+}
+@media(prefers-reduced-motion:reduce){.strokes i{transition:none}}

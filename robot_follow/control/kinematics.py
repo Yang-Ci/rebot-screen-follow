@@ -3,18 +3,37 @@
 import numpy as np
 
 
-def compute_damped_pseudoinverse(J, damping=0.01):
-    m, n = J.shape
-    JJT = J @ J.T
-    damping_matrix = (damping ** 2) * np.eye(m)
+def _damped_solve(J, rhs, damping):
+    """Solve (J Jᵀ + λ² I) x = rhs without explicitly inverting a matrix."""
+    gram = J @ J.T
+    eye = np.eye(gram.shape[0])
     try:
-        return J.T @ np.linalg.inv(JJT + damping_matrix)
+        return np.linalg.solve(gram + damping**2 * eye, rhs)
     except np.linalg.LinAlgError:
-        return J.T @ np.linalg.inv(JJT + ((damping * 10) ** 2) * np.eye(m))
+        return np.linalg.solve(gram + (10 * damping)**2 * eye, rhs)
+
+
+def compute_damped_pseudoinverse(J, damping=0.01):
+    return _damped_solve(J, J, damping).T
 
 
 def compute_manipulability(J):
+    if J.shape[0] == J.shape[1]:
+        # sqrt(det(J Jᵀ)) = |det(J)|. Avoid squaring the condition number.
+        return abs(np.linalg.det(J))
     return np.sqrt(max(0.0, np.linalg.det(J @ J.T)))
+
+
+def solve_joint_velocity(jacobian, twist, settings):
+    """Apply the controller's adaptive damping and speed scale to one twist."""
+    damping = settings.damping_base
+    if settings.damping_adaptive:
+        manip = compute_manipulability(jacobian)
+        threshold = settings.manipulability_threshold
+        if manip < threshold:
+            damping *= 1. + (threshold - manip) * 100.
+            twist = twist * max(settings.min_manipulability_speed_scale, manip / threshold)
+    return jacobian.T @ _damped_solve(jacobian, twist, damping)
 
 
 def rotation_matrix_to_axis_angle(R):

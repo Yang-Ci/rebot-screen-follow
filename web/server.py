@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only local dashboard. Never opens CAN or writes robot commands."""
+"""Local dashboard. A separate controller process owns the CAN bus."""
 import io
 import json
 import os
@@ -7,6 +7,7 @@ import sys
 import atexit
 import signal
 import math
+import time
 import xml.etree.ElementTree as ET
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +18,11 @@ PROJECT = ROOT.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(1, str(PROJECT))
 from robot_follow.configuration.joint_limits import j6_limits
+from robot_follow.configuration.home_snapshot import read_home_snapshot
+from robot_follow.configuration.screen_geometry import load_geometry
+from robot_follow.presentation.frame_metadata import preview_boxes
+from robot_follow.runtime.screen_jog import validate_jog_speed_cm_s
+from host_runtime import face_model
 from robot_process import RobotProcess, speed_presets, validate_motion_settings
 from telemetry import read_latest_state, state_from_row
 
@@ -41,13 +47,13 @@ def homes_response():
         profile['model_joints'] = home_preview(profile['degrees'])
     default = None
     try:
-        data = json.loads((PROJECT / 'config/home_pose.json').read_text(encoding='utf-8'))
+        data, revision = read_home_snapshot(PROJECT / 'config/home_pose.json')
         radians = data['home_joint_pos']
         if isinstance(radians, list) and len(radians) == 6:
             degrees = [math.degrees(value) for value in radians]
             model = home_preview(degrees)
             if model is not None:
-                default = {'name': '项目默认 HOME', 'degrees': degrees, 'model_joints': model}
+                default = {'name': '项目默认 HOME', 'degrees': degrees, 'model_joints': model, 'revision': revision}
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         pass
     # The dashboard runs outside the robot Python environment. Read the same
@@ -58,7 +64,7 @@ def homes_response():
             str(PROJECT / 'assets/robot/description/urdf/ReBot_Arm_RS.urdf')))
         joint = ET.parse(path).find("joint[@name='joint6']/limit")
         if joint is not None:
-            calibration = json.loads((PROJECT / 'config/joint_offset.json').read_text())
+            calibration = json.loads((PROJECT / 'config/joint_offset.json').read_text(encoding='utf-8'))
             values = j6_limits(calibration, float(joint.attrib['lower']), float(joint.attrib['upper']))
             limits = [math.degrees(v) for v in values]
     except (OSError, ValueError, TypeError, KeyError, ET.ParseError):
@@ -81,6 +87,11 @@ def controller_status():
     # A display-only reference, never a feedback sample or a HOME target.
     state['zero_model_joints'] = home_preview([0.] * 6)
     try:
+        state['screen_geometry'] = load_geometry(PROJECT)
+    except (OSError, ValueError) as exc:
+        state['screen_geometry'] = None
+        state['screen_geometry_error'] = '无法读取屏幕安装参数，请检查 config/screen_geometry 配置。' + str(exc)[:120]
+    try:
         state['screen_payload'] = json.loads((PROJECT / 'config/screen_payload.json').read_text(encoding='utf-8'))
     except (ValueError, OSError):
         state['screen_payload'] = None
@@ -99,6 +110,15 @@ def controller_status():
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def log_request(self, code='-', size='-'):
+        # A running dashboard polls these routes many times per second.
+        # Preserve failures, actions and startup messages in the server log.
+        if (self.command == 'GET' and code in (200, 204)
+                and urlparse(self.path).path in ('/api/controller', '/api/state', '/api/camera.jpg',
+                                                 '/api/screen/orientation')):
+            return
+        super().log_request(code, size)
+
     def translate_path(self, path):
         path = urlparse(path).path
         mappings = {'/assets/mediapipe/': ROOT / 'lib/mediapipe',
@@ -157,7 +177,10 @@ class Handler(SimpleHTTPRequestHandler):
             if path == '/api/robot/start':
                 if body.get('confirm_home') is not True:
                     raise ValueError('请先确认 HOME 路径、工作区和硬件急停')
-                kwargs = {key: body[key] for key in ('speed', 'gripper', 'screen_follow', 'face_trigger_deg') if key in body}
+                kwargs = {key: body[key] for key in ('speed', 'gripper', 'screen_follow', 'face_trigger_deg',
+                                                      'screen_center') if key in body}
+                if 'jog_speed_cm_s' in body:
+                    kwargs['jog_speed_cm_s'] = validate_jog_speed_cm_s(body['jog_speed_cm_s'])
                 if body.get('serial'):
                     kwargs['serial'] = body['serial']
                 if 'camera' in body:
@@ -170,6 +193,10 @@ class Handler(SimpleHTTPRequestHandler):
                     kwargs['stationary_joint_hold'] = body['stationary_joint_hold']
                 if 'home_profile' in body:
                     kwargs['home_profile'] = body['home_profile']
+                    if body.get('screen_follow'):
+                        if not isinstance(body.get('home_revision'), str) or not body['home_revision']:
+                            raise ValueError('缺少 HOME 预览版本，请刷新页面并重新选择起点')
+                        kwargs['home_revision'] = body['home_revision']
                 if 'motion' in body:
                     kwargs['motion'] = validate_motion_settings(body['motion'])
                 result = controller.start(**kwargs)
@@ -182,20 +209,34 @@ class Handler(SimpleHTTPRequestHandler):
                     result = controller.start_gravity()
             elif path == '/api/home/save':
                 result = controller.save_home(body.get('name'), body.get('degrees'))
+            elif path == '/api/home/travel':
+                if controller.status()['running']:
+                    raise RuntimeError('请在初始化前预估起点行程')
+                result = controller.homes.travel(body.get('home_profile'),
+                                                 validate_jog_speed_cm_s(body.get('jog_speed_cm_s')),
+                                                 body.get('home_revision'))
             elif path == '/api/home/gravity-save':
-                result = controller.save_gravity_home(body.get('name'), body.get('replace', False))
+                result = controller.save_gravity_home(body.get('name'), body.get('replace', False),
+                                                      started_at=body.get('started_at'))
             elif path == '/api/camera/start':
                 result = controller.preview_start(body.get('serial'))
             elif path == '/api/camera/stop':
                 result = controller.preview_stop()
             elif path == '/api/robot/screen-jog':
-                result = controller.screen_jog(body.get('direction'), body.get('started_at'), body.get('stamp'))
+                result = controller.screen_jog(body.get('direction'), body.get('started_at'),
+                                               body.get('stamp'), begin=body.get('begin'))
             elif path == '/api/robot/screen-roll':
                 result = controller.screen_roll(body.get('begin'), body.get('started_at'), body.get('stamp'))
+            elif path == '/api/robot/screen-face':
+                result = controller.screen_face(body.get('face_id'), body.get('started_at'), body.get('stamp'))
+            elif path == '/api/robot/screen-distance':
+                result = controller.screen_distance(body.get('target_cm'), body.get('begin'),
+                                                    body.get('started_at'), body.get('stamp'))
             elif path == '/api/robot/follow':
-                result = controller.follow(body.get('enabled'))
+                result = controller.follow(body.get('enabled'), started_at=body.get('started_at'),
+                                           stamp=body.get('stamp'))
             elif path == '/api/robot/shutdown':
-                result = controller.shutdown()
+                result = controller.shutdown(started_at=body.get('started_at'))
             else:
                 return self.send_json(404, {'error': '未知操作'})
             return self.send_json(200, result)
@@ -205,6 +246,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(409, {'error': str(exc)})
 
     def do_GET(self):
+        if urlparse(self.path).path == '/api/screen/orientation':
+            return self.send_json(200, controller.screen_orientation())
         if urlparse(self.path).path == '/api/home':
             return self.send_json(200, homes_response())
         if urlparse(self.path).path == '/api/robot/presets':
@@ -218,17 +261,20 @@ class Handler(SimpleHTTPRequestHandler):
             except RuntimeError as exc:
                 return self.send_json(503, {'error': str(exc)})
         if urlparse(self.path).path == '/api/camera.jpg':
-            data = controller.camera_frame()
-            if data is None:
+            frame = controller.camera_frame()
+            if frame is None:
                 self.send_response(204)
                 self.end_headers()
                 return
+            data, frame_id, capture_fps = frame
             self.send_response(200)
             self.send_header('Content-Type', 'image/jpeg')
             self.send_header('Content-Length', str(len(data)))
-            frame_id, capture_fps = controller.camera_frame_info()
             if frame_id is not None:
                 self.send_header('X-Frame-Id', str(frame_id))
+            boxes = preview_boxes(data, time.monotonic())
+            if boxes is not None:
+                self.send_header('X-Face-Boxes', boxes)
             if capture_fps is not None:
                 self.send_header('X-Capture-Fps', str(capture_fps))
             self.end_headers()
@@ -241,11 +287,9 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ('/assets/face_detection_short_range.tflite',
                     '/assets/face_detection_full_range_sparse.tflite'):
-            models = (PROJECT / '.venv-arm/lib').glob(
-                'python*/site-packages/mediapipe/modules/face_detection/' + Path(path).name)
-            model = next(models, None)
+            model = face_model(PROJECT, Path(path).name)
             if model is None:
-                return self.send_error(404, 'Install mediapipe in .venv-arm')
+                return self.send_error(404, 'Run python tools/install_models.py --only browser')
             return self.send_model(model)
         if urlparse(self.path).path == '/api/state':
             data = json.dumps(latest_state(), ensure_ascii=False).encode()

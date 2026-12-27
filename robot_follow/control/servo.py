@@ -22,13 +22,14 @@ from robot_follow.control.depth_recovery import DepthTargetRecovery
 from robot_follow.perception.palm_stabilizer import PalmStabilizer
 from robot_follow.control.table_safety import MIN_JOINT6_HEIGHT_M, feedback_error, limit_downward_velocity
 from robot_follow.control.state import ServoState
-from robot_follow.control.screen_follow import ScreenFollow
+from robot_follow.control.screen_servo import run_screen_servo
 from robot_follow.runtime.observation import TargetObservation
-from robot_follow.runtime.control import RunControl
+from robot_follow.runtime.screen_jog import DEFAULT_JOG_SPEED_CM_S
+from robot_follow.runtime.control import RunControl, apply_servo_commands
 from robot_follow.runtime.telemetry import LiveTelemetryPublisher, gripper_command_fields
 from robot_follow.hardware.interfaces import RobotControl
 from robot_follow.control.target_filter import KalmanTarget3D
-from robot_follow.control.kinematics import (compute_damped_pseudoinverse, compute_manipulability,
+from robot_follow.control.kinematics import (solve_joint_velocity,
     compute_orientation_error, camera_velocity_to_tcp)
 from robot_follow.runtime.diagnostics import feedback_age_ms
 from robot_follow.control.timing import (scaled_decay, compensate_palm_velocity, measurement_age,
@@ -41,39 +42,49 @@ if TYPE_CHECKING:
     from robot_follow.runtime.diagnostics import ActualFeedbackSampler, DiagnosticRecorder
 
 
-@dataclass
-class ServoContext:
-    """Services and mutable state used by a single servo worker."""
+@dataclass(kw_only=True)
+class ScreenContext:
+    """Shared I/O plus the screen-specific options."""
     stop_ctrl: Event
-    web_control: bool
     web_commands: SimpleQueue
     lock: Any
     control: RunControl
     follow_enabled: bool
     robot: RobotControl
-    servo_state: ServoState
     observation: TargetObservation
-    near_limit_home: bool
     feedback_sampler: ActualFeedbackSampler | None
     home_joint_pos: np.ndarray
     control_status: dict[str, Any]
+    t_tcp_camera: np.ndarray
+    max_vel_cart: float
+    diag_recorder: DiagnosticRecorder | None
+    live_publisher: LiveTelemetryPublisher | None
+    feedback_hz: float
+    compute_tcp_fk_and_jacobian: Callable[..., Any]
+    screen_trigger_deg: float | None = None
+    screen_jog: Any = None
+    screen_geometry: Any = None
+    aim_at_screen: bool = False
+    jog_speed_m_s: float = DEFAULT_JOG_SPEED_CM_S / 100.
+
+
+@dataclass(kw_only=True)
+class ServoContext(ScreenContext):
+    """Additional dependencies of the original hand modes."""
+    web_control: bool
+    servo_state: ServoState
+    near_limit_home: bool
     axis_q_gate: AxisProcessNoiseGate
     kf: KalmanTarget3D
     fast_start: FastStartGate
     slow_follow: SlowFollowGate
     desired_depth: float
     lead_gate: AdaptiveLeadGate
-    t_tcp_camera: np.ndarray
     lambda_gain_xyz: np.ndarray
     desired_rotation: np.ndarray
-    max_vel_cart: float
     static_vel_hold: StaticVelocityHold
     stationary_joint_hold: bool
     stationary_joint_hold_active: list[bool]
-    diag_recorder: DiagnosticRecorder | None
-    live_publisher: LiveTelemetryPublisher | None
-    feedback_hz: float
-    compute_tcp_fk_and_jacobian: Callable[..., Any]
     pause_outside_workspace: Callable[..., Any]
     apply_stationary_joint_hold: Callable[..., Any]
     table_safety_enabled: bool = False
@@ -84,8 +95,6 @@ class ServoContext:
     home_j34_tolerance: float = 2.
     phase_telemetry: Any = None
     compliant_follow: bool = False
-    screen_trigger_deg: float | None = None
-    screen_jog: Any = None
 
 
 @dataclass(frozen=True)
@@ -176,10 +185,12 @@ class ServoSettings:
         return cls(**values)
 
 
-def run_servo_loop(context: ServoContext, settings: ServoSettings):
+def run_servo_loop(context: ScreenContext, settings: ServoSettings):
     """Keep a fatal control failure visible until the operator shuts down."""
     try:
-        if context.compliant_follow:
+        if context.screen_trigger_deg is not None:
+            run_screen_servo(context, settings)
+        elif context.compliant_follow:
             compliant = CompliantFollow(context, settings)
             try:
                 _run_servo_loop(context, settings, compliant)
@@ -220,7 +231,6 @@ def run_servo_loop(context: ServoContext, settings: ServoSettings):
 
 
 def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=None):
-    screen = ScreenFollow(context.screen_trigger_deg) if context.screen_trigger_deg else None
     next_deadline = time.monotonic()
     last_loop_time = None
     _zero3 = np.zeros(3)
@@ -232,19 +242,7 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
     flow_limit = OpticalFlowSpeedLimit() if context.stabilize_palm else None
     depth_recovery = DepthTargetRecovery(target_desired, allow_new_position=context.allow_new_palm_position)
     while not context.stop_ctrl.is_set():
-        while not context.web_commands.empty():
-            requested = context.web_commands.get_nowait()
-            with context.lock:
-                if requested:
-                    context.control.start_following(context.follow_enabled, gesture=requested == 'gesture')
-                else:
-                    context.control.following = False
-                    context.control.gesture_start_allowed = False
-        if context.robot.is_stopping():
-            with context.lock:
-                context.control.following = False
-                context.control.quit_requested.set()
-            print('[安全] 控制器正在停机，退出跟随', flush=True)
+        if not apply_servo_commands(context):
             break
         next_deadline += settings.ctrl_rate
         t0 = time.monotonic()
@@ -270,8 +268,6 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
             arrival_time = context.observation.arrived_at
             pub_time = context.observation.published_at
             hw_time_used = context.observation.hardware_time
-            if screen is not None:
-                face_missed_at = context.observation.face_missed_at
 
         if following and context.near_limit_home:
             snapshot = context.feedback_sampler.snapshot() if context.feedback_sampler is not None else None
@@ -306,16 +302,9 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
                 reason = ''
             elif not reason and table_feedback.get('source') == 'cache':
                 last_cached_stamp = table_feedback['time']
-            if screen and context.feedback_sampler is not None:
-                sampler = context.feedback_sampler
-                fault = sampler.take_motor_fault() if hasattr(sampler, 'take_motor_fault') else ''
-                if fault:
-                    reason = f'{fault}，跟随已暂停'
-                elif reason and table_feedback is None and getattr(sampler, 'last_error', ''):
-                    reason = f'{reason}（{sampler.last_error}）'
             if (not reason and target_cam is not None and
                     (target_cam.shape != (3,) or not np.all(np.isfinite(target_cam)))):
-                reason = '人脸目标无效，已暂停' if screen else '手掌目标无效，已暂停'
+                reason = '手掌目标无效，已暂停'
             if reason:
                 with context.lock:
                     context.control.following = False
@@ -324,75 +313,6 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
                     context.control_status['active'] = False
                 print(f'\n[安全] {reason}', flush=True)
                 following = False
-
-        if screen is not None:
-            # Continue showing actual feedback while paused, without enabling
-            # motion. A recovered sample never clears a latched pause.
-            if not following and context.feedback_sampler is not None:
-                table_feedback = context.feedback_sampler.snapshot()
-                if feedback_error(table_feedback, time.monotonic()):
-                    table_feedback = None
-            ready = (following and visible and not waiting_for_feedback and not frozen_meas
-                     and not bridged and obs_time > 0 and target_cam is not None and target_cam[2] > 0)
-            # Only bridge explicit zero-face detections from a live stream.
-            # observed_at stays frozen on loss, so use the servo clock to expire it.
-            missed = (following and not waiting_for_feedback and not visible and not stale_observation
-                      and face_missed_at is not None and t0 - face_missed_at <= settings.target_stale_s)
-            enabled = following and not waiting_for_feedback and table_feedback is not None
-            jog = context.screen_jog.read(t0, enabled) if context.screen_jog else 0
-            try:
-                speed = screen.tick(context, settings, target_cam if ready else None,
-                                    obs_time if ready else t0, dt, table_feedback,
-                                    immediate_hold=not enabled, face_enabled=ready or missed, jog=jog)
-            except RuntimeError as exc:
-                screen.reset()
-                context.robot.hold()
-                speed = 0.
-                with context.lock:
-                    context.control.following = following = False
-                    context.control_status['error'] = str(exc)
-                print(f'[屏幕] 已暂停，{exc}', flush=True)
-            mode = ('paused' if not following else 'waiting_feedback' if waiting_for_feedback
-                    else screen.roll.mode if screen.roll.mode
-                    else screen.translation.mode if screen.translation.mode
-                    else 'following' if speed and screen.started is not None
-                    else 'braking' if speed else 'confirming' if screen.pending is not None else 'hold')
-            age_ms = measurement_age(t0, obs_time) * 1000. if obs_time > 0 else 0.
-            with context.lock:
-                context.control_status.update(active=bool(speed), joint_speed=speed, motion_mode=mode,
-                                              ctrl_dt_ms=dt * 1000., target_age_ms=age_ms,
-                                              target_seq=obs_seq, hold_latched=not speed)
-                if following:
-                    context.control_status['error'] = '等待关节反馈，已保持' if waiting_for_feedback else ''
-                error = context.control_status.get('error', '')
-            row = dict(host_time=t0, following=int(following), visible=int(visible), error=error,
-                       motion_mode=mode, joint_speed=speed, hold_latch=int(not speed), seq=obs_seq,
-                       obs_stale=int(stale_observation), obs_age_ms=age_ms, dt_s=dt,
-                       fb_valid=int(table_feedback is not None), q_cmd_valid=1)
-            row.update(frame_fields)
-            if screen.roll.mode:
-                row['depth_source'] = screen.roll.message
-            elif screen.jog:
-                row['depth_source'] = (f'{screen.translation.limit_reason}，已停止'
-                                       if mode == 'jog_limit' else
-                                       'W · 手动前进' if screen.jog > 0 else 'S · 手动后退')
-            row.update({f'q_cmd_{i}': v for i, v in enumerate(context.robot.get_command_pos(), 1)})
-            if row['fb_valid']:
-                row.update(fb_time=table_feedback['time'],
-                           fb_age_ms=max(0., (time.monotonic()-table_feedback['time'])*1000.),
-                           fb_read_ms=table_feedback['read_ms'],
-                           fb_rate_hz=table_feedback.get('rate_hz', context.feedback_hz),
-                           fb_source=table_feedback.get('source', ''))
-                row.update({f'q_act_{i}': v for i, v in enumerate(table_feedback['actual'], 1)})
-            if ready:
-                row.update(zip(('target_x', 'target_y', 'target_z'), target_cam))
-            if context.diag_recorder is not None:
-                context.diag_recorder.log(row)
-            if context.live_publisher is not None and context.live_publisher.due(t0):
-                context.live_publisher.offer(row)
-            next_deadline = max(next_deadline, time.monotonic())
-            context.stop_ctrl.wait(max(0., next_deadline - time.monotonic()))
-            continue
 
         recovery_weight = 1.0
         if following:
@@ -1038,15 +958,7 @@ def _run_servo_loop(context: ServoContext, settings: ServoSettings, compliant=No
                     or np.any(tcp_pos > settings.workspace_max - 0.05)
                     or tcp_radius > settings.workspace_radius - 0.05)
 
-                manip = compute_manipulability(J_robot)
-                if settings.damping_adaptive and manip < settings.manipulability_threshold:
-                    damping = settings.damping_base * (1.0 + (settings.manipulability_threshold - manip) * 100)
-                    v_world *= max(settings.min_manipulability_speed_scale,
-                                   manip / settings.manipulability_threshold)
-                else:
-                    damping = settings.damping_base
-
-                joint_vel = compute_damped_pseudoinverse(J_robot, damping) @ v_world
+                joint_vel = solve_joint_velocity(J_robot, v_world, settings)
                 joint_vel = np.clip(joint_vel, -settings.max_vel_joint, settings.max_vel_joint)
                 if (context.servo_state.in_deadband and
                         np.linalg.norm(ori_err) <= settings.orientation_deadband):

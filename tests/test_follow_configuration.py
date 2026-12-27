@@ -10,6 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FollowConfigurationTests(unittest.TestCase):
+    def test_nonfinite_workspace_is_never_applied(self):
+        cfg = FollowConfiguration().load_follow_cfg(ROOT / 'config/follow.yaml')
+        for field in ('min', 'max'):
+            cfg['workspace'][field][1] = float('nan')
+            with self.assertRaisesRegex(ValueError, 'workspace'):
+                validate_follow_cfg(cfg)
+            cfg['workspace'][field][1] = -.1 if field == 'min' else .4
+
     def test_profiles_are_isolated(self):
         current = FollowConfiguration()
         fallback = FollowConfiguration()

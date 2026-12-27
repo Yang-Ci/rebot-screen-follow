@@ -43,7 +43,21 @@ EXTENDED_CHECKS = (
     Check('automatic calibration (fake devices)', ('tools/test_auto_calibrate_camera.py',)),
     Check('screen face timing', ('--test', 'tools/test_screen_timing.cjs'), executable='node'),
     Check('screen keyboard shortcuts', ('--test', 'tools/test_screen_keys.cjs'), executable='node'),
+    Check('screen log replay', ('--test', 'tools/test_screen_log.cjs'), executable='node'),
     Check('browser gesture policy', ('--test', 'tools/test_webcam_control.cjs'), executable='node'),
+)
+
+
+# Keep the OS-neutral subset runnable locally with exactly the CI commands.
+PORTABLE_CHECKS = tuple(
+    Check(pattern, ('-m', 'unittest', 'discover', '-s', 'tests', '-p', pattern))
+    for pattern in ('test_screen*.py', 'test_doctor.py', 'test_realsense_sdk.py',
+                    'test_camera_cleanup.py', 'test_windows_control.py',
+                    'test_web_control_transport.py')
+) + (
+    Check('CLI import', ('palm_follow_grasp.py', '--help')),
+    Check('web process management', ('tools/test_robot_web_control.py',)),
+    *(check for check in EXTENDED_CHECKS if check.executable == 'node'),
 )
 
 
@@ -73,11 +87,15 @@ def run_check(check: Check, timeout: float = 120.0) -> tuple[bool, str]:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--list', action='store_true', help='list checks without running them')
-    parser.add_argument('--extended', action='store_true',
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--portable', action='store_true',
+                      help='cross-platform screen, camera and IPC checks (requires Node.js)')
+    mode.add_argument('--extended', action='store_true',
                         help='also run calibration and browser checks (requires SciPy and Node.js)')
     args = parser.parse_args(argv)
     failures = []
-    for check in CHECKS + (EXTENDED_CHECKS if args.extended else ()):
+    checks = PORTABLE_CHECKS if args.portable else CHECKS + (EXTENDED_CHECKS if args.extended else ())
+    for check in checks:
         if args.list:
             suffix = ' (Linux only)' if check.linux_only else ''
             print(f'{check.name}{suffix}: {check.executable} {" ".join(check.arguments)}')

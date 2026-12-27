@@ -6,6 +6,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+# Load native OpenCV once outside patch.dict(sys.modules). Reimporting the
+# extension after rollback loses its G-API registrations on OpenCV 4.10.
+import cv2  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -59,7 +63,8 @@ class CameraInitializationTests(unittest.TestCase):
                 sdk.context = lambda: types.SimpleNamespace(query_devices=lambda: [device])
                 sdk.stream = types.SimpleNamespace(color=1, depth=2, infrared=3)
                 sdk.format = types.SimpleNamespace(z16=1, bgr8=2, y8=3)
-                sdk.camera_info = types.SimpleNamespace(serial_number=1)
+                sdk.camera_info = types.SimpleNamespace(serial_number=1, name=2)
+                device.get_info.side_effect = {1: 'test', 2: 'Intel RealSense D435I'}.__getitem__
                 with mock.patch.dict(sys.modules, {'pyrealsense2': sdk}):
                     with self.assertRaises(RuntimeError):
                         camera_module.RealSenseCamera(ir_emitter='on')

@@ -7,7 +7,6 @@ workspace, support, emergency stop, model, payload, and controller ownership.
 from __future__ import annotations
 
 import os
-import fcntl
 import signal
 import sys
 import time
@@ -28,6 +27,17 @@ def write_ready(path, value):
 
 
 def main():
+    stopping = [False]
+    def request_stop(_signum=None, _frame=None):
+        stopping[0] = True
+    if os.name == 'nt':
+        from robot_follow.runtime.windows_control import WindowsCommands
+        commands = WindowsCommands(request_stop)
+        try:
+            return _run(stopping, request_stop)
+        finally:
+            commands.close()
+    import fcntl
     # An inherited controller lock keeps this child mutually exclusive even
     # if the web server exits unexpectedly. Direct invocation is unsupported.
     try:
@@ -36,11 +46,12 @@ def main():
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except (KeyError, ValueError, OSError) as exc:
         raise RuntimeError('请从网页启动重力示教，控制器互斥锁不可用') from exc
+    return _run(stopping, request_stop)
+
+
+def _run(stopping, request_stop):
     from rebot_adapter import RebotAdapter
     ready = os.environ.get('REBOT_WEB_READY_PATH')
-    stopping = [False]
-    def request_stop(_signum, _frame):
-        stopping[0] = True
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, request_stop)
     publisher = LiveTelemetryPublisher.from_environment()
@@ -54,6 +65,8 @@ def main():
         mode = os.environ.get('REBOT_GRAVITY_MODE', 'hand')
         if mode not in ('screen', 'hand'):
             raise ValueError('未知重力示教模式')
+        if stopping[0]:
+            return
         robot = RebotAdapter(six_axis=True) if mode == 'screen' else RebotAdapter()
         # RebotAdapter's SDK installs its own handlers during initialization.
         for sig in (signal.SIGINT, signal.SIGTERM):

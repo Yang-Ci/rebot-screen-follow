@@ -1,43 +1,150 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>蓝球跟随 · D435i 真机</title>
-<link rel="stylesheet" href="screen.css">
-<link rel="stylesheet" href="screen-jog.css"><link rel="stylesheet" href="thermal-alert.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>屏幕跟随 · reBot</title>
+  <link rel="stylesheet" href="ui.css"><script src="ui.js"></script>
+  <link rel="stylesheet" href="screen.css">
+  <link rel="stylesheet" href="screen-jog.css">
+  <link rel="stylesheet" href="screen-insights.css">
+  <link rel="stylesheet" href="thermal-alert.css">
 </head>
-<body class="live"><div id="thermalAlert" role="alert" hidden></div>
-<header><b class="brand">R<span>●</span></b><div><small>REBOT ARM &nbsp; / &nbsp; B601-RS</small><h1>六轴屏幕跟随</h1></div>
-<nav><a href="/screen.html">模拟实验台</a>　<a href="/">控制台 / 示教 ↗</a></nav></header>
-<main>
-<section class="simulation">
-<div class="head"><div><small>01 &nbsp; / &nbsp; DIGITAL TWIN</small><h2>六轴屏幕姿态</h2></div><span class="badge" id="source">等待数据</span></div>
-<div id="scene"><span id="loading">正在加载六轴模型…</span></div>
-<div class="foot"><span>拖动旋转视角 · 滚轮缩放</span><span id="modelNote">模型仅供参考</span></div>
-<div id="joints"></div>
-</section>
-<section class="right">
-<div class="head"><div><small>02 &nbsp; / &nbsp; LIVE TRACKING</small><h2 id="camera">D435i · 真机</h2></div><strong id="status" role="status">连接中</strong></div>
-<div id="view"><canvas width="640" height="480" aria-label="相机镜像画面、蓝色人脸球和启动圈"></canvas><span id="empty">等待相机画面</span></div>
-<div class="legend"><i></i>启动圈 <span id="outer">8°</span><i></i>停止圈 <span id="inner">2°</span><i></i>屏幕朝向</div>
-<div id="detectionStats" role="status">等待人脸</div>
-<div id="jogPanel"><b><kbd id="keyW">W</kbd> 前进</b><b><kbd id="keyS">S</kbd> 后退</b><b><kbd id="key1">1</kbd> J6 转 90° / 返回</b><b><kbd>空格</kbd> 开始 / 暂停</b><span>等待控制器</span></div>
-<div id="setup">
-<label>相机<select id="device" disabled></select></label>
-<label>跟随起点<select id="home" disabled></select></label>
-<p id="homeReference">HOME 角度以当前电机零点为准。</p>
-<div class="range"><label for="trigger">启动偏角</label><input id="trigger" type="range" min="6" max="24" value="8"><output id="degrees">8°</output></div>
-<label class="confirm"><input type="checkbox" id="confirm">已核对屏幕起点、运动路径及工作区，硬件急停可用</label>
-<div class="actions"><button id="preview" disabled>仅预览</button><button id="start" disabled>初始化真机</button></div>
-</div>
-<div id="controls" hidden>
-<div class="actions"><button id="follow" disabled>开始跟随</button><button id="pause" disabled>暂停跟随</button><button id="stop" disabled>退出并回零</button></div>
-</div>
-<p id="note" role="status"></p><div id="message" role="alert"></div>
-</section>
+<body class="live">
+<header class="appbar" data-page="live"></header>
+<div id="thermalAlert" role="alert" hidden></div>
+<main class="workspace">
+  <div class="left-stack">
+    <section class="card simulation" aria-labelledby="poseHeading">
+      <div class="stage">
+        <div class="head">
+          <h1 id="poseHeading"><span data-icon="cube" data-size="22"></span>机械臂姿态</h1>
+          <span class="state" id="source">等待数据</span>
+        </div>
+        <div id="scene" aria-label="六轴机械臂三维视图"><span id="loading">正在加载六轴模型…</span></div>
+        <div id="modelEmpty" hidden><span data-icon="cube" data-size="36"></span>暂无可用的姿态数据</div>
+        <div class="view-tools" role="group" aria-label="调整模型视角">
+          <button type="button" id="zoomIn" aria-label="放大模型" title="放大模型"><span data-icon="zoomIn"></span></button>
+          <button type="button" id="zoomOut" aria-label="缩小模型" title="缩小模型"><span data-icon="zoomOut"></span></button>
+          <button type="button" id="resetView" aria-label="重置视角" title="重置视角"><span data-icon="reset" data-size="17"></span></button>
+        </div>
+        <div class="stage-foot"><span data-icon="rotate" data-size="17"></span><span class="mouse-hint">拖动旋转 · 滚轮缩放</span><span class="touch-hint">拖动旋转 · 双指缩放</span><span id="modelNote">模型仅供参考</span></div>
+      </div>
+      <div id="joints" aria-label="六轴角度"></div>
+    </section>
+    <section class="card manual">
+      <div class="head"><h2><span data-icon="keyboard" data-size="22"></span>手动控制</h2></div>
+      <div id="jogPanel" hidden></div>
+      <section id="assist" class="assist" hidden>
+        <label for="viewDistance">辅助调距</label>
+        <select id="viewDistance" aria-label="目标脸距">
+          <option value="50">50 cm</option><option value="60" selected>60 cm</option>
+          <option value="70">70 cm</option><option value="80">80 cm</option><option value="90">90 cm</option>
+        </select>
+        <button type="button" id="matchDistance" aria-describedby="distanceHint" disabled>按住调距</button>
+        <p id="distanceHint">锁定后按住调节相机到人脸的距离。每次最多约 10 cm，松开停止。</p>
+      </section>
+    </section>
+    <section class="card plan" id="plan" hidden aria-labelledby="planTitle">
+      <div class="head">
+        <h2 id="planTitle"><span data-icon="sliders"></span>起点行程</h2>
+        <span class="state" id="planLabel" role="status"></span>
+      </div>
+      <div class="strokes" id="strokes"></div>
+      <p id="planNote"></p>
+      <details id="compareHomes" hidden>
+        <summary>比较所有起点<span id="compareProgress" role="status"></span></summary>
+        <p>点选一行只切换起点预览。行程单位为 cm，每个方向单独计算。</p>
+        <div id="homeRows" aria-label="各起点的四向行程"></div>
+      </details>
+    </section>
+    <section class="card health" id="health" hidden aria-labelledby="healthTitle">
+      <div class="head">
+        <h2 id="healthTitle"><span data-icon="shield"></span>运行监测</h2>
+        <span id="healthStatus" class="state"></span>
+      </div>
+      <div class="vitals" id="vitals"></div>
+      <details id="motorDetails">
+        <summary>六轴反馈<span id="feedbackSummary"></span></summary>
+        <table><thead><tr><th>关节</th><th>MOS<br>°C</th><th>扭矩<br>N·m</th><th>速度<br>°/s</th><th>偏差<br>°</th></tr></thead><tbody id="motorRows"></tbody></table>
+      </details>
+      <p id="healthNote"></p>
+    </section>
+  </div>
+  <div class="right-stack">
+    <section class="card camera-card">
+      <div class="head">
+        <h2 id="camera"><span data-icon="video"></span>相机画面</h2>
+        <div class="camera-tools">
+          <strong id="status" class="state" role="status">连接中</strong>
+          <button id="swap" type="button" title="放大相机画面" aria-label="放大相机画面" aria-pressed="false" hidden><span data-icon="expand" data-size="17"></span><span data-icon="close" data-size="17" hidden></span></button>
+        </div>
+      </div>
+      <div id="view">
+        <canvas tabindex="-1" width="640" height="480" aria-label="相机镜像画面，点选人脸框锁定目标"></canvas>
+        <div id="empty">
+          <button id="preview" class="preview-action" disabled><span data-icon="video" data-size="19"></span><span id="previewLabel">开启预览</span></button>
+          <button id="rescan" class="preview-action" hidden><span data-icon="reset" data-size="18"></span>重新检测相机</button>
+          <span id="emptyLabel">正在连接服务…</span>
+        </div>
+      </div>
+      <div class="camera-meta">
+        <span id="cameraInfo">RealSense D435i</span>
+        <button id="closePreview" hidden><span data-icon="power" data-size="14"></span><span id="closePreviewLabel">关闭预览</span></button>
+        <span class="thresholds">启动 <b id="outer">8°</b>　停止 <b id="inner">2°</b></span>
+      </div>
+      <div id="detectionStats" hidden></div>
+      <div id="faceChoice" hidden>
+        <label for="subject">跟随目标</label>
+        <select id="subject" aria-label="跟随目标"><option value="0">自动 · 最近人脸</option></select>
+        <button type="button" id="autoFace" hidden>恢复自动</button>
+        <span id="selectHint" role="status">点击画面中的人脸框可锁定</span>
+      </div>
+    </section>
+    <section class="card settings">
+      <div id="setup">
+        <div class="head">
+          <h2><span data-icon="controls"></span>跟随设置</h2>
+          <button id="refresh" type="button" title="刷新相机和跟随起点" disabled><span data-icon="reset" data-size="15"></span><span id="refreshLabel">刷新设备</span></button>
+        </div>
+        <label class="setting">相机<select id="device" disabled></select></label>
+        <label class="setting">跟随起点<select id="home" disabled></select></label>
+        <div class="home-meta"><p id="homeReference">HOME 角度以当前电机零点为准。</p><a href="index.html#homeEditor" id="editHome">示教起点</a></div>
+        <div class="range"><label for="trigger">启动偏角</label><input id="trigger" type="range" min="6" max="24" value="8"><output id="degrees" for="trigger">8°</output></div>
+        <div id="jogSpeedOptions" class="jog-speed">
+          <label for="jogSpeed">前后速度</label>
+          <input id="jogSpeed" type="range" min="1" max="10" step="1" value="8" disabled>
+          <output id="jogSpeedValue" for="jogSpeed">8 cm/s</output>
+        </div>
+        <label class="aim-option">
+          <input type="checkbox" id="aimCenter" disabled>
+          <span>按屏幕中心对准人脸<small id="aimReference"></small></span>
+        </label>
+        <label class="confirm"><input type="checkbox" id="confirm"><span>已核对屏幕起点、运动路径及工作区，硬件急停可用</span></label>
+        <div class="actions">
+          <button class="primary" id="start" aria-describedby="note" disabled><span data-icon="power" data-size="17"></span><span id="startLabel">初始化真机</span></button>
+        </div>
+      </div>
+      <div id="controls" hidden>
+        <div class="head">
+          <h2><span data-icon="controls"></span>跟随控制</h2>
+          <span id="sessionStatus" class="state">等待反馈</span>
+        </div>
+        <div class="actions">
+          <button class="primary" id="follow" disabled><span data-icon="play" data-size="15"></span><span id="followLabel">开始跟随</span></button>
+          <button id="pause" disabled><span data-icon="pause" data-size="15"></span><span id="pauseLabel">暂停跟随</span></button>
+          <button id="stop" disabled><span data-icon="home" data-size="17"></span><span id="stopLabel">退出并回零</span></button>
+        </div>
+      </div>
+      <a id="manage" href="index.html" hidden>打开控制台</a>
+      <p id="note" role="status"></p><div id="message" role="alert"></div>
+    </section>
+  </div>
 </main>
-<footer>J1 – J6　·　无 J7　·　蓝球为人脸中心，白点为相机光轴。转向时白点固定，蓝球向内圈靠近。关闭网页不会停止真机，离开前请退出并回零。</footer>
+<footer class="screen-footer">
+  <span class="face-key"><span>跟随目标</span><span>其他人脸</span><span>深度无效</span></span>
+  <span><span data-icon="shield" data-size="15"></span>关闭网页不会停止真机，离开前请退出并回零。</span>
+</footer>
 <script src="lib/three-r128.min.js"></script><script src="lib/STLLoader-umd.js"></script><script src="lib/URDFLoader.js"></script>
-<script src="screen-model.js"></script><script src="screen-ik.js"></script><script src="thermal-alert.js"></script><script src="screen-jog.js"></script><script src="screen-live.js"></script>
+<script src="screen-model.js"></script><script src="screen-ik.js"></script><script src="thermal-alert.js"></script><script src="screen-jog.js"></script><script src="screen-insights.js"></script><script src="screen-live.js"></script>
 </body></html>

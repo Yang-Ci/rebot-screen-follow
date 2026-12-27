@@ -10,3 +10,15 @@
 - `../web/lib/mediapipe/`：Google `@mediapipe/tasks-vision` 1.0.1 浏览器运行资源，Apache-2.0，许可证在该目录中。
 
 控制器和 RS 模型的上述源仓库中未找到明确的许可证文件；发布或再分发前应确认权利和授权。网页资源仅用于可视化，实际运动仍依赖真机配置、安装和安全检查。
+
+## 人脸检测模型
+
+[`face-models/`](face-models/) 包含三个未经修改的权重文件。浏览器直接使用全范围模型，无需下载权重或安装 Python 版 MediaPipe。网页服务优先读取 `config/` 内的同名文件，再读取本目录，最后兼容旧环境中的 MediaPipe 包。
+
+| 文件 | 来源和许可 | SHA-256 |
+| --- | --- | --- |
+| `face_detection_full_range_sparse.tflite` | [MediaPipe 0.10.14](https://pypi.org/project/mediapipe/0.10.14/) 的全范围模型，[随包许可](face-models/MediaPipe-LICENSE.txt) | `2c3728e6da56f21e21a320433396fb06d40d9088f2247c05e5635a688d45dfe1` |
+| `face_detection_short_range.tflite` | [MediaPipe 0.10.14](https://pypi.org/project/mediapipe/0.10.14/) 的近距离模型，[随包许可](face-models/MediaPipe-LICENSE.txt) | `bbff11cebd1eb27a1e004cae0b0e63ec8c551cbf34a4451148b4908b8db3eca8` |
+| `face_detection_yunet_2023mar.onnx` | [OpenCV Zoo 的 YuNet 2023mar](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)，[MIT 许可](face-models/YuNet-LICENSE.txt) | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
+
+控制端沿用原有检测器选择。需要切换到 YuNet 时，在项目根目录执行 `python tools/install_models.py --only yunet`。脚本会校验仓库内权重，再将它复制到 `config/`，遇到已有的不同文件会停止。显式设置的 `REBOT_FACE_MODEL` 仍然优先。

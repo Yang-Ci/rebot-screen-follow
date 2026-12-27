@@ -1,0 +1,10 @@
+{
+  "measured": false,
+  "panel_size_mm": [336, 206, 17.5],
+  "panel_center_mm": [0, 0, 13.75],
+  "camera_body_center_mm": [0, 130, 17.525],
+  "rgb_offset_mm": [0, 0, 12.525],
+  "camera_rpy_deg": [0, 0, 0],
+  "table_height_mm": 0,
+  "clearance_mm": 30
+}

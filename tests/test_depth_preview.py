@@ -30,7 +30,7 @@ class DepthPreviewTests(unittest.TestCase):
         self.assertFalse(output[-480:, 640:].any())
         np.testing.assert_array_equal(output[-480:, :640], self.color)
 
-    def test_face_marker_color_follows_depth_validity_without_changing_input(self):
+    def test_face_boxes_show_depth_validity_without_covering_centers_or_changing_input(self):
         original = self.color.copy()
         for valid in (True, False):
             with self.subTest(valid=valid), tempfile.TemporaryDirectory() as directory:
@@ -46,7 +46,9 @@ class DepthPreviewTests(unittest.TestCase):
                     preview = cv2.imread(str(path))[-480:, :640]
                     self.assertGreater(int(preview[210, 170].min()), 125)
                     self.assertLess(int(preview[210, 200].max()), 90)
-                    blue, _, red = preview[210, 400]
+                    # Only the outline may be colored. JPEG encoding can vary by a few levels.
+                    np.testing.assert_allclose(preview[196:224, 386:414], 70, atol=5)
+                    blue, _, red = preview[210, 370]
                     self.assertGreater(int(blue) - int(red) if valid else int(red) - int(blue), 70)
                     np.testing.assert_array_equal(self.color, original)
                 finally:

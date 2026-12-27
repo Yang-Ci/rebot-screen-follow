@@ -1,7 +1,68 @@
-#jogPanel{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin:12px 0;font-size:13px;color:#d9e3de}
-#jogPanel[hidden]{display:none}
-#jogPanel b{display:inline-flex;align-items:center;gap:6px;font-weight:500}
-#jogPanel kbd{padding:3px 8px;line-height:1.2;font:600 14px system-ui;border:1px solid #53625d;border-radius:5px;background:#202925}
-#jogPanel span{color:#afbbb6;font-size:12px}
-#jogPanel.available span{color:#95ddc3}
-#jogPanel kbd.pressed{color:#182218;background:#c3e963;border-color:#c3e963}
+/* Shared HOME translation and vertical motion. Keep target bounds fixed on press. */
+.jog-speed{display:flex;align-items:center;gap:12px;margin:12px 0;font-size:13px}
+.jog-speed input[type=range]{flex:1;min-width:32px}
+.jog-speed output{min-width:53px;color:var(--accent);text-align:right;font-variant-numeric:tabular-nums}
+#jogPanel{font-size:12px;line-height:1.5;color:var(--ink);font-variant-numeric:tabular-nums}
+#jogPanel .jog-buttons,#jogPanel .jog-y{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#jogPanel #key1{grid-column:1/-1;touch-action:manipulation}
+#jogPanel #key1.pressed{background:var(--danger-wash);color:var(--danger);border-color:currentColor}
+#jogPanel #key1.pressed kbd{background:var(--surface);color:inherit;border-color:var(--line)}
+#jogPanel button{
+  display:flex;align-items:center;justify-content:center;gap:7px;min-height:46px;padding:6px 2px;
+  background:var(--soft);color:var(--ink);border:1px solid transparent;
+  border-radius:12px;font-size:13px;touch-action:none;user-select:none;
+  -webkit-user-select:none;-webkit-touch-callout:none;transform:none
+}
+#jogPanel button:disabled{color:var(--muted);opacity:.78}
+#jogPanel button:enabled:hover,#jogPanel button:focus-visible{background:var(--accent-wash);color:var(--accent)}
+#jogPanel kbd{display:inline-grid;place-items:center;padding:2px 5px;min-width:24px;min-height:23px;
+  border:1px solid var(--line);border-radius:6px;background:var(--surface);box-shadow:0 1px 1px var(--line);
+  color:inherit;font:550 13px/1.25 var(--font)}
+#jogPanel button.pressed:enabled,#jogPanel .pressed kbd,#jogPanel kbd.pressed{color:white;background:var(--primary);border-color:transparent}
+#jogPanel .pressed kbd{background:#fff2;box-shadow:none;border-color:#fff5}
+#jogPanel .jog-shortcuts,#jogPanel .jog-status{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-top:10px;color:var(--muted)}
+#jogPanel .jog-shortcuts{font-size:12px;gap:6px}
+#jogPanel .jog-shortcuts kbd{font-size:11px;min-height:20px;min-width:20px;margin-right:2px}
+#jogPanel .jog-status{justify-content:space-between;gap:4px}
+#jogPanel.available #jogHint{color:var(--accent)}
+#jogPanel .jog-y{margin:13px 0 0;padding:13px 0 5px;border-top:1px solid var(--line);font-size:12px;text-align:center;color:var(--muted)}
+#jogPanel .jog-y div+div{border-left:1px solid var(--line)}
+#jogPanel .jog-y dd{margin:3px 0 0;font-size:16px;font-weight:580;color:var(--ink)}
+#jogPanel .jog-y dd.limit{color:var(--danger)}
+#jogPanel .jog-caption{margin-top:4px;color:var(--muted);font-size:11px}
+.manual{container-type:inline-size;padding-block:20px}
+.manual #jogPanel{margin-top:16px}
+.manual #jogPanel button{min-height:50px;font-size:14px;gap:10px}
+.manual #jogPanel .jog-buttons{gap:12px}
+.manual #jogPanel .jog-shortcuts{margin-top:0;position:absolute;right:var(--pad);top:21px;gap:6px}
+.manual #jogPanel .jog-status{margin-top:12px}
+.manual #jogPanel .jog-caption{display:inline-block;margin:5px 8px 0 0}
+@container (min-width:560px){
+  .manual #jogPanel .jog-buttons{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(145px,1.35fr)}
+  .manual #jogPanel #key1{grid-column:auto}
+}
+@container (max-width:470px){
+  .manual #jogPanel .jog-shortcuts{top:var(--pad)}
+  .manual #jogPanel .jog-buttons{gap:6px}
+  .manual #jogPanel button{gap:5px;font-size:13px}
+}
+@media(min-width:811px) and (max-height:850px){
+  .manual{padding-block:15px}
+  .manual #jogPanel{margin-top:12px}
+  .manual #jogPanel .jog-shortcuts{top:16px}
+  .manual #jogPanel .jog-buttons{gap:7px}
+  .manual #jogPanel button{min-height:44px}
+  .manual #jogPanel .jog-y{margin-top:10px;padding-top:9px}
+  .manual #jogPanel .jog-status{margin-top:9px}
+}
+@media(max-width:540px){
+  .manual #jogPanel .jog-shortcuts{top:14px}
+  .manual #jogPanel{margin-top:12px}
+  .manual #jogPanel button{min-height:44px}
+  .manual #jogPanel .jog-y{margin-top:8px;padding-top:9px}
+  .manual #jogPanel .jog-status{margin-top:8px}
+}
+@media(max-width:380px){
+  #jogPanel .jog-buttons{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #jogPanel .jog-y{font-size:11px;gap:2px}
+}

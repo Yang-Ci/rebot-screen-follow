@@ -59,6 +59,8 @@ class ScreenJogTests(unittest.TestCase):
             self.assertEqual(self.screen.roll.mode, 'roll_done')
             self.robot.joint_vel_cmd.assert_not_called()
             self.tick(0)
+            self.assertEqual(self.screen.roll.completed, 1 if start < 0 else 2)
+            self.assertEqual(self.screen.roll.display_turn, 1 if start < 0 else 0)
 
     def test_second_press_restores_original_command_after_tracking_and_pause(self):
         self.robot.q_min[5], self.robot.q_max[5] = np.deg2rad([-90., 90.])
@@ -92,6 +94,7 @@ class ScreenJogTests(unittest.TestCase):
             self.tick(2)
         self.tick(0, hold=True)
         self.assertGreater(self.q[5], 0.)
+        self.assertEqual(self.screen.roll.completed, 0)
         self.assertEqual(self.screen.roll.origin, 0.)
         self.assertIsNone(ScreenFollow(8).roll.origin)
         self.robot.q_min[5] = .01
@@ -254,3 +257,120 @@ class ScreenJogTests(unittest.TestCase):
         self.assertGreater(self.tick(-1), 0.)
         self.assertGreater(self.robot.joint_vel_cmd.call_args.args[0][1], 0.)
         self.assertEqual(self.screen.translation.limit_reason, '')
+
+    def test_forward_rate_uses_configured_ceiling_ramp_and_cartesian_cap(self):
+        self.ctx.jog_speed_m_s = .10
+        self.assertEqual(self.tick(1), 0.)
+        speeds = np.array([0.] + [self.tick(1) for _ in range(47)])
+        acceleration = np.diff(speeds) / .01
+        self.assertTrue(np.all(acceleration >= -1e-10))
+        self.assertLessEqual(max(acceleration), .25 + 1e-10)
+        self.assertLessEqual(max(abs(np.diff(acceleration))), .25 / 6 + 1e-10)
+        self.assertLess(speeds[1], .25*.01)
+        self.assertAlmostEqual(self.robot.joint_vel_cmd.call_args.args[0][2], .10, places=4)
+        self.ctx.max_vel_cart = .022
+        self.move(-1)
+        self.assertAlmostEqual(self.robot.joint_vel_cmd.call_args.args[0][2], -.022, places=4)
+        self.settings.max_vel_joint = .012
+        self.move(1)
+        self.assertAlmostEqual(self.robot.joint_vel_cmd.call_args.args[0][2], .012, places=6)
+
+    def test_rejects_excessive_forward_rate_before_motion(self):
+        self.ctx.jog_speed_m_s = .1001
+        self.assertEqual(self.tick(1), 0.)  # Direction change holds for one cycle.
+        with self.assertRaisesRegex(RuntimeError, '屏幕前后速度无效'):
+            self.tick(1)
+        self.robot.joint_vel_cmd.assert_not_called()
+
+    def test_vertical_uses_world_axis_ignores_face_then_restores_home_axis(self):
+        self.ctx.t_tcp_camera[:3, :3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]
+        self.ctx.jog_speed_m_s = .08
+        face = (.33, 0., .9)
+        self.move(1, face)
+        self.assertIsNotNone(self.screen.started)
+        for direction, mode in ((5, 'jog_up'), (-5, 'jog_down')):
+            self.assertEqual(self.tick(direction, face), 0.)
+            self.move(direction, face)
+            self.assertIsNone(self.screen.started)
+            self.assertIsNone(self.screen.pending)
+            self.assertEqual(self.screen.translation.mode, mode)
+            dq = self.robot.joint_vel_cmd.call_args.args[0]
+            np.testing.assert_allclose(dq, [0., 0., np.sign(direction)*.04, 0., 0., 0.], atol=1e-5)
+        self.robot.reset_mock()
+        for _ in range(15):
+            self.assertEqual(self.tick(0, face), 0.)
+        self.robot.joint_vel_cmd.assert_not_called()
+        self.move(0, face)
+        self.assertIsNotNone(self.screen.started)
+        self.move(1)
+        dq = self.robot.joint_vel_cmd.call_args.args[0]
+        np.testing.assert_allclose(dq, [.08, 0., 0., 0., 0., 0.], atol=1e-5)
+
+    def test_vertical_drift_correction_keeps_screen_orientation(self):
+        def fk(robot, q):
+            c, s = np.cos(q[3]), np.sin(q[3])
+            return np.array([0., 0., .4]), np.array([[1, 0, 0], [0, c, -s], [0, s, c]]), np.eye(6)
+        self.ctx.compute_tcp_fk_and_jacobian = fk
+        self.move(5)
+        self.q[3] = .003
+        self.tick(5, (.33, 0., .9))
+        dq = self.robot.joint_vel_cmd.call_args.args[0]
+        self.assertGreater(dq[2], 0.)
+        self.assertLess(dq[3], 0.)
+        self.assertEqual(dq[4], 0.)
+
+    def test_vertical_does_not_drift_into_y_braking_zone(self):
+        self.settings.workspace_min[1] = -.1
+        self.settings.damping_base = .03
+        self.settings.damping_adaptive = True
+        self.settings.min_manipulability_speed_scale = .35
+        self.settings.manipulability_threshold = .004
+        self.q[1] = -.098
+        j = np.eye(6)
+        j[1, 2] = -.5  # Ordinary damped IK would also move toward Y lower.
+        self.ctx.compute_tcp_fk_and_jacobian = lambda robot, q: (
+            np.array([0., q[1], .4]), np.eye(3), j)
+        self.move(5)
+        self.assertEqual(self.screen.translation.limit_reason, '')
+        twist = j @ self.robot.joint_vel_cmd.call_args.args[0]
+        self.assertGreater(twist[2], .039)
+        np.testing.assert_allclose(twist[:2], 0., atol=1e-12)
+        # The same side wall remains effective for intentional forward travel.
+        self.ctx.t_tcp_camera[:3, :3] = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]
+        self.robot.reset_mock()
+        self.move(1)
+        self.assertEqual(self.screen.translation.limit_reason, 'Y下限')
+        self.robot.joint_vel_cmd.assert_not_called()
+
+    def test_vertical_jog_keeps_workspace_and_table_stops_and_allows_retreat(self):
+        self.settings.workspace_max[2] = .405
+        self.move(5)
+        self.assertEqual(self.screen.translation.limit_reason, 'Z上限')
+        self.robot.joint_vel_cmd.assert_not_called()
+        self.q[2] = -.169
+        self.move(-5)
+        self.assertEqual(self.screen.translation.limit_reason, '桌面高度')
+        self.robot.joint_vel_cmd.assert_not_called()
+        self.move(5)
+        self.assertGreater(self.robot.joint_vel_cmd.call_args.args[0][2], 0.)
+
+    def test_high_rate_probe_prevents_tapping_past_stop_and_latches_until_release(self):
+        self.ctx.jog_speed_m_s = .08
+        self.settings.workspace_max[2] = .409
+        self.move(1)
+        self.assertEqual(self.screen.translation.limit_reason, 'Z上限')
+        self.settings.workspace_max[2] = .5
+        self.move(1)
+        self.robot.joint_vel_cmd.assert_not_called()
+        self.tick(0)
+        self.move(1)
+        self.assertGreater(self.robot.joint_vel_cmd.call_args.args[0][2], .079)
+
+    def test_singular_vertical_solve_cannot_substitute_lateral_motion(self):
+        j = np.eye(6)
+        j[1] = j[2]  # This pose can only raise by translating sideways.
+        self.ctx.compute_tcp_fk_and_jacobian = lambda robot, q: (
+            np.array([0., 0., .4]), np.eye(3), j)
+        self.move(5)
+        self.assertEqual(self.screen.translation.limit_reason, 'IK 方向偏差')
+        self.robot.joint_vel_cmd.assert_not_called()

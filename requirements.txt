@@ -1,16 +1,3 @@
-# reBot ScreenFollow 依赖清单
-# Python 3.10+（推荐 Ubuntu 22.04/24.04 实体机，虚拟机跑视觉+控制容易掉帧）
-
-motorbridge>=0.4.0          # 电机控制 SDK（rebot_control 依赖）
-pyrealsense2>=2.54         # RealSense D435i
-pyorbbecsdk2>=2.0.0         # Orbbec 官方 SDK v2（导入名仍是 pyorbbecsdk；
-                            #   若装过 v1 的 pyorbbecsdk 请先 pip uninstall）
-mediapipe==0.10.14          # 手部关键点检测（HandLandmarker）
-opencv-contrib-python>=4.8  # 相机采集 / ArUco（标定用）/ 画面绘制
-numpy>=1.24
-PyYAML>=6.0                 # config/grasp.yaml
-pynput>=1.7                 # 键盘监听（启停跟随 / 标定微动）
-pin>=3.0,<4                 # Pinocchio 运动学（导入名 pinocchio）
-scipy>=1.10                 # 标定和运动学计算
-
-# 控制器源码和 RS URDF 包含在项目内。
+# Six-axis D435i setup. See docs/platforms.md for the model, OS-specific bindings and CAN.
+-r requirements-screen.txt
+-r requirements-arm.txt

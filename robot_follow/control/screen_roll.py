@@ -1,10 +1,13 @@
 """Alternate between a J6 quarter turn and the stored pre-turn command."""
 import math
+import time
 
 
 class ScreenRoll:
     def __init__(self):
         self.origin = None
+        self.completed = self.display_turn = 0
+        self.completed_at = 0.
         self.reset_motion()
 
     def reset_motion(self):
@@ -20,7 +23,7 @@ class ScreenRoll:
         self.mode, self.message = mode, message
         return 0.
 
-    def tick(self, robot, command, actual, dt, max_speed):
+    def tick(self, robot, command, actual, dt, max_speed, *, check_path=None):
         if self.mode in ('roll_limit', 'roll_done'):
             return 0.
         lo, hi = robot.q_min[5], robot.q_max[5]
@@ -47,6 +50,8 @@ class ScreenRoll:
                     return self._finish(robot, f'J6 当前 {math.degrees(actual):+.1f}°，'
                                         f'限位 {math.degrees(lo):g}° 至 {math.degrees(hi):g}°，'
                                         '无法完整旋转 90°，未执行')
+            if check_path and (reason := check_path(self.target)):
+                return self._finish(robot, reason)
             self.start, self.delta = command, self.target - command
             self.duration = max(.5, 1.875 * abs(self.delta) / min(max_speed, math.radians(15.)))
             self.mode = 'rolling'
@@ -54,6 +59,8 @@ class ScreenRoll:
             self.message = f'J6 {action} {math.degrees(self.target):+.1f}° · 再按 1 中止'
             return 0.
 
+        if check_path and (reason := check_path(self.target)):
+            return self._finish(robot, reason)
         # Advance only on live servo ticks. Never catch up after a stalled loop.
         self.elapsed += min(dt, .03)
         u = min(1., self.elapsed / self.duration)
@@ -70,7 +77,13 @@ class ScreenRoll:
                         message = f'J6 已返回旋转前的 {math.degrees(self.target):+.1f}°'
                     else:
                         message = f'J6 已转 90° · 再按 1 返回 {math.degrees(self.origin):+.1f}°'
-                    return self._finish(robot, message, 'roll_done')
+                    self._finish(robot, message, 'roll_done')
+                    # Only a settled move produces a desktop event. Releases,
+                    # cancellations and partial turns do not change it.
+                    self.completed += 1
+                    self.completed_at = time.monotonic()
+                    self.display_turn = 0 if self.returning else (1 if self.delta > 0. else -1)
+                    return 0.
             else:
                 self.settled = 0.
             if self.elapsed > self.duration + 1.:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Standalone Gemini camera preview. Never opens the robot or CAN."""
+"""Standalone Gemini and D435i preview. Never opens the robot or CAN."""
 import json
+import os
 import signal
 import sys
 import threading
@@ -24,16 +25,17 @@ def main():
                          'gemini2' if 'gemini 2' in lower else None)
                 if model:
                     result.append({'name': name, 'serial': devices.get_device_serial_number_by_index(i), 'model': model})
-        except (ImportError, RuntimeError):
+        except (ImportError, OSError, RuntimeError):
             pass
         try:
-            import pyrealsense2 as rs
-            for device in rs.context().query_devices():
-                name = device.get_info(rs.camera_info.name)
-                if 'd435i' in name.lower():
-                    result.append({'name': name, 'serial': device.get_info(rs.camera_info.serial_number), 'model': 'd435i'})
-        except (ImportError, RuntimeError):
-            pass
+            from robot_follow.hardware.realsense_sdk import list_d435i
+            result.extend(list_d435i())
+        except (ImportError, OSError, RuntimeError) as exc:
+            # Keep other SDKs usable and surface the D435i error when no
+            # supported devices are available.
+            if not result:
+                print('CAMERA_ERROR=' + ' '.join(str(exc).splitlines()), flush=True)
+                return
         print('CAMERA_LIST=' + json.dumps(result), flush=True)
         return
     from web_camera_preview import CameraPreviewWriter
@@ -57,7 +59,10 @@ def main():
         else:
             raise ValueError('不支持的相机型号')
         writer = CameraPreviewWriter(sys.argv[3], stabilize=model == 'gemini305')
-        while not stop.is_set():
+        # TerminateProcess bypasses finally on Windows. Let the SDK close
+        # its handles before handing the device to the controller.
+        stop_file = Path(sys.argv[3] + '.stop') if os.name == 'nt' else None
+        while not stop.is_set() and not (stop_file and stop_file.exists()):
             color, depth, scale = camera.get_frames()
             if color is not None:
                 writer.submit(color, depth, scale)

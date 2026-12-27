@@ -1,0 +1,3 @@
+# Additional native dependencies for J1–J6. See docs/platforms.md for CAN drivers.
+motorbridge>=0.6,<0.7
+pin>=3.9,<4 ; sys_platform != "win32"

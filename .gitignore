@@ -19,6 +19,11 @@ config/home_profiles/
 
 # Machine-specific teaching and encoder data
 config/home_pose*.json
+config/screen_geometry.local.json
 config/joint_offset*.json
 config/hand_eye_calibration*.json
 !config/joint_offset.example.json
+
+# Optional downloaded detector, see tools/install_models.py
+config/face_detection_yunet_2023mar.onnx
+config/face_detection_full_range_sparse.tflite

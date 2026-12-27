@@ -1,0 +1,7 @@
+# Preserve model hashes on every platform, including Git with autocrlf.
+*.onnx binary
+*.tflite binary
+*.task binary
+*.wasm binary
+*.STL binary
+*.stl binary

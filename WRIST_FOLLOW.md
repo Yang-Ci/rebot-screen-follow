@@ -64,7 +64,7 @@ rebot-screen-follow/
 ├── tools/                         # 标定、诊断和回归测试入口
 ├── tests/                         # 不连接真实机械臂的自动化测试
 ├── docs/                          # 技术手册与历史文档
-├── requirements.txt               # 真机及视觉运行依赖
+├── requirements-wrist.txt               # 真机及视觉运行依赖
 ├── requirements-test.txt          # 离线回归依赖
 └── requirements-d435i.txt         # D435i 视觉依赖
 ```
@@ -117,11 +117,12 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-test.txt
 ```
 
-真机程序使用 `.venv-arm`，参考环境为 Python 3.10，并需要 `requirements.txt` 中的依赖以及可用的相机 SDK、Pinocchio 和 motorbridge。可在满足系统依赖的机器上创建环境：
+真机程序使用 `.venv-arm`，参考环境为 Python 3.10，并需要 `requirements-wrist.txt` 中的依赖以及可用的相机 SDK、Pinocchio 和 motorbridge。可在满足系统依赖的机器上创建环境：
 
 ```bash
-python3.10 -m venv .venv-arm
-.venv-arm/bin/python -m pip install -r requirements.txt
+conda create -p ./.venv-arm -c conda-forge python=3.10 "numpy<2" "pinocchio<4" pip
+conda activate ./.venv-arm
+python -m pip install -r requirements-wrist.txt
 ```
 
 机械臂控制库、RS URDF、网页模型和浏览器手部识别资源均包含在本仓库中，无需克隆其他项目或设置资源路径。Python 依赖和相机 SDK 仍需按上面的说明安装。资源来源见 [资源说明](assets/README.md)。

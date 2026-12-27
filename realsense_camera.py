@@ -3,42 +3,56 @@
 import numpy as np
 import cv2
 
+from robot_follow.hardware.realsense_sdk import connection_hint, load_realsense, select_d435i
+
+
+def _color_format(rs, device, width, height, fps):
+    """Prefer BGR8. Select RGB8 only for the same resolution and frame rate."""
+    color = False
+    rgb = False
+    for sensor in device.query_sensors():
+        for profile in sensor.get_stream_profiles():
+            if profile.stream_type() != rs.stream.color:
+                continue
+            color = True
+            video = profile.as_video_stream_profile()
+            if (video.width(), video.height(), profile.fps()) != (width, height, fps):
+                continue
+            if profile.format() == rs.format.bgr8:
+                return rs.format.bgr8
+            if profile.format() == rs.format.rgb8:
+                rgb = True
+    if not color:
+        return None
+    # Let librealsense resolve BGR8 via its converters when the native profile
+    # list is incomplete. Never restart or change an active pipeline.
+    return rs.format.rgb8 if rgb else rs.format.bgr8
+
 
 class RealSenseCamera:
     def __init__(self, width=640, height=480, fps=30, align_to_color=True,
                  color_exposure_ms=0.0, ir_emitter="on", serial=None):
-        try:
-            import pyrealsense2 as rs
-        except ImportError as exc:
-            raise ImportError("缺少 pyrealsense2：请安装 requirements-d435i.txt") from exc
         if not align_to_color:
             raise ValueError("本项目要求深度对齐到彩色图")
         if ir_emitter not in ("on", "off"):
             raise ValueError("ir_emitter 必须为 on 或 off")
-        self.rs = rs
+        self.rs = rs = load_realsense()
         self._emitter_sensor = None
         self._emitter_original = None
+        device, self.device_name, self.camera_serial = select_d435i(rs, serial)
+        try:
+            color_format = _color_format(rs, device, width, height, fps)
+        except (RuntimeError, OSError) as exc:
+            raise RuntimeError(f'D435i 视频配置查询失败。{connection_hint()}。{exc}') from exc
         self.pipeline = rs.pipeline()
         config = rs.config()
-        devices = rs.context().query_devices()
-        if not devices:
-            raise RuntimeError("未发现 RealSense 相机，请检查 USB 连接和设备权限")
-        device = next((d for d in devices if not serial or
-                       d.get_info(rs.camera_info.serial_number) == serial), None)
-        if device is None:
-            raise RuntimeError("所选 RealSense 相机不在线")
-        self.device_name = device.get_info(rs.camera_info.name) if serial else 'RealSense'
-        if serial and 'd435i' not in self.device_name.lower():
-            raise ValueError(f"所选设备不是 D435i: {self.device_name}")
-        self.camera_serial = device.get_info(rs.camera_info.serial_number)
         config.enable_device(self.camera_serial)
-        self.has_color = any(
-            p.stream_type() == rs.stream.color
-            for sensor in device.query_sensors() for p in sensor.get_stream_profiles())
+        self.has_color = color_format is not None
+        self._rgb_to_bgr = self.has_color and color_format == rs.format.rgb8
         self.image_stream = rs.stream.color if self.has_color else rs.stream.infrared
         config.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
         if self.has_color:
-            config.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
+            config.enable_stream(rs.stream.color, width, height, color_format, fps)
         else:
             config.enable_stream(rs.stream.infrared, 1, width, height, rs.format.y8, fps)
             print("[RealSense] 没有 RGB 传感器，使用左红外画面；手部识别效果需实测")
@@ -49,9 +63,9 @@ class RealSenseCamera:
                 self.pipeline.stop()
             except Exception:
                 pass
-            if isinstance(exc, RuntimeError):
+            if isinstance(exc, (RuntimeError, OSError)):
                 raise RuntimeError(f"D435i 启动失败（{width}x{height}@{fps}）：{exc}。"
-                                   "请检查 USB 连接、权限和流配置；可尝试 --fps 30") from exc
+                                   f"{connection_hint()}，并检查流配置") from exc
             raise
         try:
             device = profile.get_device()
@@ -110,6 +124,8 @@ class RealSenseCamera:
             raise
 
     def get_frames(self, latest_only=True):
+        self._last_frame_timestamp_s = None
+        self._timestamp_source = ""
         try:
             frames = self.pipeline.wait_for_frames(1000)
             if latest_only:
@@ -125,12 +141,19 @@ class RealSenseCamera:
             depth = frames.get_depth_frame()
             if not color or not depth:
                 return None, None, None
-            self._last_frame_timestamp_s = color.get_timestamp() * 0.001
-            self._timestamp_source = str(color.get_frame_timestamp_domain())
-            image = np.asanyarray(color.get_data()).copy()
+            image = np.asanyarray(color.get_data())
+            depth_image = np.asanyarray(depth.get_data())
+            if image.shape[:2] != (self.height, self.width) or depth_image.shape != image.shape[:2]:
+                return None, None, None
             if not self.has_color:
                 image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-            return (image, np.asanyarray(depth.get_data()).copy(), self.depth_scale)
+            elif self._rgb_to_bgr:
+                image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+            else:
+                image = image.copy()
+            self._last_frame_timestamp_s = color.get_timestamp() * 0.001
+            self._timestamp_source = str(color.get_frame_timestamp_domain())
+            return image, depth_image.copy(), self.depth_scale
         except RuntimeError:
             self._last_frame_timestamp_s = None
             return None, None, None

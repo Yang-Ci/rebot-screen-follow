@@ -69,6 +69,19 @@ class HomeInitializationTests(unittest.TestCase):
                             mock.Mock(), mock.Mock())
         robot.move_to_joints.assert_not_called()
 
+    def test_geometry_from_actual_and_commanded_angles_before_sending_home(self):
+        start, home = np.full(6, .1), np.zeros(6)
+        robot = self.make_robot(start, home)
+        robot.get_command_pos.return_value += .002
+        geometry = mock.Mock()
+        geometry.check_sweep.side_effect = [(.1,'屏幕'),ValueError('净空不足')]
+        with self.assertRaisesRegex(ValueError, '净空'):
+            initialize_home(robot, home, HomeOptions(False, 0., 3.5, 8., True),
+                            lambda *a, **k: False, mock.Mock(), screen_geometry=geometry)
+        np.testing.assert_allclose(geometry.check_sweep.call_args_list[0].args[1], start)
+        np.testing.assert_allclose(geometry.check_sweep.call_args_list[1].args[1], start+.002)
+        robot.move_to_joints.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

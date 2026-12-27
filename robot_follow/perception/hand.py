@@ -21,9 +21,6 @@ import time
 import numpy as np
 import cv2
 
-import mediapipe as mp
-from mediapipe.tasks import python as mp_python
-from mediapipe.tasks.python import vision as mp_vision
 from robot_follow.perception.depth_sampling import (DEPTH_PATCH, MAX_DEPTH_M,
                                                     MIN_DEPTH_M, get_median_depth)
 
@@ -51,6 +48,8 @@ class PalmDetector:
 
     def __init__(self, backend="auto", min_detection_confidence=MIN_DETECTION_CONFIDENCE,
                  min_presence_confidence=0.5):
+        from mediapipe.tasks import python as mp_python
+
         if not os.path.exists(MODEL_PATH):
             raise FileNotFoundError(
                 f"未找到模型文件 {MODEL_PATH}\n"
@@ -78,6 +77,9 @@ class PalmDetector:
         self._timestamp_ms = 0
 
     def _create(self, delegate):
+        from mediapipe.tasks import python as mp_python
+        from mediapipe.tasks.python import vision as mp_vision
+
         options = mp_vision.HandLandmarkerOptions(
             base_options=mp_python.BaseOptions(
                 model_asset_path=MODEL_PATH, delegate=delegate),
@@ -93,6 +95,7 @@ class PalmDetector:
         返回掌心像素坐标 (u, v) 和全部关键点；未检测到返回 (None, None, None)
         """
         rgb = cv2.cvtColor(color_bgr, cv2.COLOR_BGR2RGB)
+        import mediapipe as mp
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         # VIDEO 模式要求严格递增；同一毫秒内的连续帧也需要不同的时间戳。
         self._timestamp_ms = max(self._timestamp_ms + 1, int(time.monotonic() * 1000))

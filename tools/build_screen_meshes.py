@@ -1,11 +1,13 @@
 """Build lightweight viewer-only STL files from the existing visual URDF (VTK 9)."""
 from pathlib import Path
-import xml.etree.ElementTree as ET
+import sys
 
 import vtk
 
 
 PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT))
+from tools.project_assets import screen_mesh_names
 DESCRIPTION = PROJECT / 'assets/robot/description'
 OUTPUT = PROJECT / 'web/screen-meshes'
 
@@ -35,14 +37,7 @@ def simplify(source, output):
 
 def main():
     OUTPUT.mkdir(exist_ok=True)
-    model = ET.parse(DESCRIPTION / 'urdf/ReBot_Arm_RS_visual.urdf')
-    parts = set()
-    for link in model.findall('link'):
-        if link.get('name') in {'gripper_end', 'gripper_left', 'gripper_right'}:
-            continue
-        for mesh in link.findall('visual/geometry/mesh'):
-            parts.add(Path(mesh.attrib['filename']).name)
-    counts = [simplify(DESCRIPTION / 'meshes_rs' / name, OUTPUT / name) for name in sorted(parts)]
+    counts = [simplify(DESCRIPTION / 'meshes_rs' / name, OUTPUT / name) for name in screen_mesh_names(PROJECT)]
     print('Visual triangles:', sum(x for x, _ in counts), '->', sum(y for _, y in counts))
 
 

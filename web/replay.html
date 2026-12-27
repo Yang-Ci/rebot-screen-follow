@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>动作回放 · reBot</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js"></script>
+<link rel="stylesheet" href="replay.css">
+</head>
+<body>
+<header class="appbar" data-page="replay"></header>
+<main class="replay">
+  <div class="theatre">
+    <section id="movie" aria-label="运动学仿真">
+      <div id="scene" aria-label="六轴机械臂三维模型">
+        <span id="loading" role="status">加载六轴模型…</span>
+      </div>
+      <div class="tag">
+        <span data-icon="cube"></span>
+        运动学仿真
+      </div>
+      <div id="phase">
+        <div id="step">动作回放</div>
+        <h1 id="heading" aria-live="polite">六轴屏幕跟随</h1>
+        <p id="hint"></p>
+        <canvas id="meter" width="600" height="340" aria-hidden="true"></canvas>
+        <div id="reading"><span id="state"></span><strong id="value"></strong></div>
+      </div>
+      <div id="angles" aria-label="关节角度"></div>
+    </section>
+    <div class="player" role="group" aria-label="播放控制">
+      <button id="prev" type="button" aria-label="上一段" title="上一段" disabled>
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M18.5 5.7a1 1 0 0 0-1.55-.83L7 11.5V5.8a1.1 1.1 0 0 0-2.2 0v12.4a1.1 1.1 0 0 0 2.2 0v-5.7l9.95 6.63a1 1 0 0 0 1.55-.83Z"/>
+        </svg>
+      </button>
+      <button id="play" type="button" aria-label="播放" disabled>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path class="play-icon" d="M6.5 4.9A1.4 1.4 0 0 1 8.64 3.7l11.49 7.1a1.4 1.4 0 0 1 0 2.4L8.64 20.3A1.4 1.4 0 0 1 6.5 19.1Z"/>
+          <path class="pause-icon" d="M5 4h5v16H5zM14 4h5v16h-5z"/>
+        </svg>
+      </button>
+      <button id="next" type="button" aria-label="下一段" title="下一段" disabled>
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M5.5 5.7a1 1 0 0 1 1.55-.83L17 11.5V5.8a1.1 1.1 0 0 1 2.2 0v12.4a1.1 1.1 0 0 1-2.2 0v-5.7l-9.95 6.63a1 1 0 0 1-1.55-.83Z"/>
+        </svg>
+      </button>
+      <input id="seek" aria-label="回放时间" type="range" min="0" value="0" step=".05" disabled>
+      <span id="clock">00:00 / —</span>
+      <select id="rate" aria-label="播放速度">
+        <option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+    </div>
+  </div>
+  <nav id="chapters" aria-label="选择演示片段"></nav>
+  <div class="file-bar">
+    <input id="logFile" type="file" accept=".csv,.log,.txt" hidden>
+    <button id="chooseLog" type="button">打开本机日志</button>
+    <span id="logStatus" role="status">选择跟随 CSV 或回零 LOG。文件只在本页读取。</span>
+    <button id="restoreDemo" type="button" hidden>返回仿真</button>
+  </div>
+  <section id="logReview" aria-label="本机日志回放" hidden>
+    <div class="trace-head">
+      <div><div id="logKind"></div><h1 id="logPhase">轨迹</h1></div>
+      <select id="logAxis" aria-label="关节"></select>
+      <select id="logWindow" aria-label="曲线时间范围">
+        <option value="1">1 秒</option><option value="5" selected>5 秒</option>
+        <option value="20">20 秒</option><option value="0">全程</option>
+      </select>
+    </div>
+    <div class="trace-values">
+      <span class="act">实测 <b id="logActual"></b></span>
+      <span class="cmd">指令 <b id="logCommand"></b></span>
+      <span>差值 <b id="logDiff"></b></span>
+      <button id="peak" type="button" title="定位到本轴的最大绝对差"></button>
+    </div>
+    <canvas id="trace" aria-label="关节实测角度与指令曲线，使用下方时间条定位"></canvas>
+    <div class="trace-controls">
+      <button id="logPlay" type="button">播放</button>
+      <input id="logSeek" type="range" aria-label="日志时间" min="0" step="any">
+      <output id="logTime" for="logSeek"></output>
+    </div>
+    <div class="trace-events">
+      <button id="logPrev" type="button">上一事件</button>
+      <span id="logEvent"></span>
+      <button id="logNext" type="button">下一事件</button>
+    </div>
+    <p id="logInfo"></p>
+  </section>
+  <footer id="demoNote">拖动模型可旋转视角，滚轮可缩放。仿真使用合成目标和理想关节反馈，不连接相机或机械臂。</footer>
+</main>
+<script src="replay-log.js"></script><script src="replay-review.js"></script>
+<script src="lib/three-r128.min.js"></script><script src="lib/STLLoader-umd.js"></script><script src="lib/URDFLoader.js"></script>
+<script src="screen-model.js"></script><script src="screen-ik.js"></script><script src="replay.js"></script>
+</body>
+</html>

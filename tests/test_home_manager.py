@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'web'))
 from home_manager import HomeManager
 from robot_process import RobotProcess
+from robot_follow.configuration.home_snapshot import read_home_snapshot
 from robot_follow.runtime.home_profiles import save_profile
 
 
@@ -40,6 +41,39 @@ class HomeManagerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.manager.read(self.path.stem)
         self.assertEqual(self.manager.list(), [])
+
+    def test_same_name_overwrite_invalidates_preview_travel_and_start(self):
+        before = self.manager.list()[0]
+        revision = before['revision']
+        self.assertEqual(read_home_snapshot(self.path, revision)[0]['home_joint_pos'], [0.]*6)
+        updated = save_profile(self.manager.directory, '用户甲', [.1]*6, [.1, .2, .3])
+        self.assertEqual(updated, self.path)
+        self.assertNotEqual(self.manager.list()[0]['revision'], revision)
+        robot = RobotProcess(self.root)
+        with mock.patch('home_manager.subprocess.run') as run, mock.patch.object(robot, '_launch') as launch:
+            with self.assertRaisesRegex(ValueError, 'HOME 已更新'):
+                self.manager.travel(before['id'], 8, revision)
+            with self.assertRaisesRegex(ValueError, 'HOME 已更新'):
+                robot.start(home_profile=before['id'], screen_follow=True, home_revision=revision)
+            with self.assertRaisesRegex(ValueError, 'HOME 已更新'):
+                read_home_snapshot(self.path, revision)
+            run.assert_not_called()
+            launch.assert_not_called()
+
+    def test_revision_follows_selected_or_default_pose_into_worker(self):
+        robot = RobotProcess(self.root)
+        revision = self.manager.list()[0]['revision']
+        default = self.root / 'config/home_pose.json'
+        default.write_bytes(self.path.read_bytes())
+        with mock.patch.object(robot.homes, 'validate'), mock.patch.object(robot, '_launch') as launch:
+            for name, path in ((self.path.stem, self.path), ('', default)):
+                robot.start(home_profile=name, screen_follow=True, home_revision=revision)
+                args = launch.call_args.args[1]
+                self.assertEqual(args[args.index('--home-file')+1], str(path))
+                self.assertEqual(args[args.index('--home-revision')+1], revision)
+        default.write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'HOME 已更新'):
+            robot.start(home_profile='', screen_follow=True, home_revision=revision)
 
     def test_failed_validation_is_reported(self):
         result = subprocess.CompletedProcess([], 1, '', 'HOME_ERROR=HOME 超出工作空间\n')

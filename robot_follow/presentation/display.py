@@ -7,6 +7,7 @@ import time
 import cv2
 import numpy as np
 
+from robot_follow.presentation.face_overlay import draw_face_boxes
 from robot_follow.presentation.stabilization import PreviewStabilizer
 
 
@@ -29,6 +30,7 @@ class DisplayFrame:
     following: bool
     status: dict
     fps: float
+    other_faces: tuple = ()
 
 
 class VisionDisplay:
@@ -50,6 +52,8 @@ class VisionDisplay:
                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 165, 255), 1)
         if frame.landmarks is not None:
             self.draw_landmarks(display, frame.landmarks)
+        if frame.other_faces:
+            draw_face_boxes(display, None, frame.other_faces)
         self.draw_palm(display, frame.track, frame.desired_u, frame.desired_v)
         if frame.pinch_points is not None:
             p1, p2 = frame.pinch_points

@@ -117,8 +117,10 @@ def run_vision(context: VisionContext):
                 with context.lock:
                     context.observation.visible = False
                     context.observation.face_missed_at = None
+                    if screen:
+                        context.observation.position_cam = None
                     if record_status or screen:
-                        context.observation.frame_fields = dict(context.observation.frame_fields,
+                        context.observation.frame_fields = dict({} if screen else context.observation.frame_fields,
                             hand_mode='missing', hand_source='none', depth_source='', depth_status='相机无帧')
                 # 无帧分支（USB 抖动/超时）：必须继续泵 GUI 事件，
                 # 否则 waitKey 长期不执行，窗口被系统判"未响应"（卡死）
@@ -137,16 +139,22 @@ def run_vision(context: VisionContext):
                     last_frame_time = time.time()
                 continue
             last_frame_time = time.time()
-            # For the screen preview, associate the marker with this image before
+            # For the screen preview, associate the boxes with this image before
             # handing it to the JPEG worker. Never draw onto the detector input.
             if screen:
-                hand_frame = context.hand_pipeline.process(color_image, depth_raw, depth_scale)
+                with context.lock:
+                    roll = context.control_status.get('camera_roll_rad')
+                hand_frame = context.hand_pipeline.process(
+                    color_image, depth_raw, depth_scale, camera_roll_rad=roll)
             if context.preview_writer is not None:
                 try:
                     if screen:
                         context.preview_writer.submit(color_image, depth_raw, depth_scale,
                                                       face=preview_target(hand_frame.track),
-                                                      other_faces=(hand_frame.track or {}).get('others', ()))
+                                                      face_boxes=context.hand_pipeline.selector.boxes,
+                                                      turns=context.hand_pipeline.detector_turns,
+                                                      observed_at=frame_obs_time,
+                                                      other_faces=hand_frame.other_faces)
                     else:
                         context.preview_writer.submit(color_image, depth_raw, depth_scale)
                 except Exception as exc:
@@ -167,6 +175,9 @@ def run_vision(context: VisionContext):
             if screen:
                 face_hits.append(track is not None and track['z3d'] > 0)
                 target_status = face_status(track, hand_frame.face_missing)
+                selector = context.hand_pipeline.selector
+                if selector.locked and track is None:
+                    target_status = '锁定目标不可见，请重新点选或恢复自动'
                 hit_rate = sum(face_hits) / len(face_hits)
                 target_status += f' · 近{len(face_hits)}帧有效目标 {hit_rate:.0%}'
             summary = depth_diagnostics.record(track, time.monotonic())
@@ -183,10 +194,21 @@ def run_vision(context: VisionContext):
                                     published_at=target_publish_time,
                                     hardware_time=frame_hw_time)
                 if screen:
+                    if not context.observation.visible:
+                        context.observation.position_cam = None
                     context.observation.face_missed_at = frame_obs_time if hand_frame.face_missing else None
+                    # Distinguish a new camera image from repeated servo samples.
+                    context.observation.frame_id += 1
                     context.observation.frame_fields = {
-                        'hand_mode': 'face', 'hand_source': 'nearest_face', 'depth_status': target_status
+                        'frame_id': context.observation.frame_id, 'obs_time': frame_obs_time,
+                        'processing_ms': 1000. * (target_publish_time-frame_arrival_time),
+                        'hand_mode': 'face', 'hand_source': 'locked_face' if selector.locked else 'nearest_face',
+                        'face_lock': selector.locked, 'face_id': track.get('track_id', 0) if track else 0,
+                        'face_ids': ','.join(str(box[0]) for box in selector.boxes[:24]),
+                        'depth_status': target_status
                     }
+                    if track and track.get('aim') is not None:
+                        context.observation.frame_fields.update(zip(('aim_x', 'aim_y', 'aim_z'), track['aim']))
                 if hand_frame.conflict and context.run_control.following:
                     pause_message = f'{hand_frame.conflict}，跟随已暂停。请只留目标手，按 R 或点击「开始跟随」。'
                     context.control_status['error'] = pause_message
@@ -279,6 +301,7 @@ def run_vision(context: VisionContext):
                     status = dict(context.control_status)
                 key = vision_display.show(DisplayFrame(
                     image=color_image, track=track, landmarks=landmarks,
+                    other_faces=hand_frame.other_faces if screen else (),
                     pinch_points=pinch_pts, infrared=context.options.infrared,
                     desired_u=context.options.desired_u, desired_v=context.options.desired_v,
                     gripper_enabled=context.options.gripper_enabled,
@@ -286,7 +309,7 @@ def run_vision(context: VisionContext):
                     gripper_deg=context.gripper_mapper.last_sent, gripper_frozen=context.gripper_mapper.frozen,
                     no_arm=context.options.no_arm, follow_enabled=context.options.follow_enabled,
                     following=following, status=status, fps=fps))
-                if key == ord('q'):
+                if key in (ord('q'), 27):
                     context.run_control.quit_requested.set()
                 if key in (ord('r'), ord('R')) and context.request_start is not None:
                     # Explicit start is allowed again after a safety pause.

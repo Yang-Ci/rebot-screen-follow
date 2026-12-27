@@ -37,6 +37,17 @@ class PresentationTests(unittest.TestCase):
         landmarks.assert_called_once()
         self.assertTrue(np.all(frame.image == 0))
 
+    def test_faces_remain_visible_without_selecting_a_new_target(self):
+        display = VisionDisplay(mock.Mock(), mock.Mock())
+        frame = self.frame(other_faces=((180, 130, 80, 100), (420, 220, 100, 90)))
+        with mock.patch('robot_follow.presentation.display.cv2') as cv:
+            display.show(frame)
+            image = cv.imshow.call_args.args[1]
+            for x, y, w, _ in frame.other_faces:
+                self.assertGreater(int(image[y, x-w//2].min()), 100)
+                self.assertFalse(image[y, x].any())
+        self.assertFalse(frame.image.any())
+
     def test_display_vision_only_and_hold(self):
         display = VisionDisplay(mock.Mock(), mock.Mock())
         with mock.patch('robot_follow.presentation.display.cv2') as cv:
