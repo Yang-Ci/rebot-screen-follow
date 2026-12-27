@@ -34,6 +34,21 @@ def capture(page, name):
         page.screenshot(path=path, full_page=True, animations='disabled')
 
 
+def capture_readme(page, name):
+    """Capture the running UI in both palettes. Only use synthetic or static pages."""
+    if '--snapshots' not in sys.argv:
+        return
+    page.mouse.move(1, 1)
+    page.evaluate('window.scrollTo(0, 0)')
+    page.evaluate('document.fonts.ready')
+    for theme in ('dark', 'light'):
+        page.emulate_media(color_scheme=theme)
+        expect(page.locator('html')).to_have_attribute('data-theme', theme)
+        # Give the WebGL floor and the canvas overlay time to repaint as well.
+        page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+        capture(page, f'readme/{name}-{theme}')
+
+
 def check(page, url):
     geometry = json.loads((Path(__file__).resolve().parents[1]/'config/screen_geometry.json').read_text())
     controller = dict(running=False, preview_running=False, screen_payload=dict(mount_roll_deg=0),
@@ -48,7 +63,7 @@ def check(page, url):
     home = dict(id='one', name='屏幕跟随起点', model_joints=pose, degrees=[5, 11, 17, 5, 0, 0], revision='a'*64)
     data = {'controller': controller, 'state': sample,
             'home': dict(profiles=[home, dict(home, id='two', name='桌面', revision='b'*64)], j6_limits_deg=[-90, 90]),
-            'cameras': dict(cameras=[dict(model='d435i', serial='test')])}
+            'cameras': dict(cameras=[dict(model='d435i', serial='示例')])}
     frame = b64decode(page.evaluate("""() => {
         const el = document.createElement('canvas');
         el.width = 1280; el.height = 480;
@@ -101,6 +116,7 @@ def check(page, url):
     expect(find('#compareProgress')).to_have_text('2 / 2')
     expect(find('#homeRows')).to_contain_text('Y下限')
     capture(page, 'compare')
+    capture_readme(page, 'screen-start')
     find('#confirm').check()
     find('#homeRows button').first.click()
     expect(find('#home')).to_have_value('one')
@@ -301,11 +317,15 @@ def check_replay(browser, url):
 
 def check_offline_assets(browser, url):
     """Run the real web detector with synthetic pixels. No camera or API calls."""
-    page = browser.new_page()
+    page = browser.new_page(viewport={'width': 1280, 'height': 845}, reduced_motion='reduce')
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.on('response', lambda response: errors.append(response.url) if response.status >= 400 else None)
     page.goto(url+'/screen.html',wait_until='networkidle')
+    page.wait_for_function('arm.ready()')
+    expect(page.locator('#joints b')).to_have_count(6)
+    expect(page.locator('#status')).to_have_text('屏幕稳定')
+    capture_readme(page, 'screen-lab')
     result = page.evaluate("""async () => {
       return new Promise((resolve,reject) => {
         const worker=new Worker('face-worker.js',{type:'module'});

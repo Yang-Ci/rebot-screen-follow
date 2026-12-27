@@ -98,9 +98,12 @@ python tools/doctor.py --assets-only
 python web/server.py
 ```
 
-如果系统使用 `python3` 或 Windows 的 `py` 命令，请相应替换 `python`。打开[屏幕跟随实验台](http://127.0.0.1:8765/screen.html)，把蓝点拖出虚线圈并保持约 0.25 秒，观察屏幕转向。把蓝点移回内圈，观察减速。网页直接加载仓库中的人脸检测模型，可选择电脑自带摄像头。实验台使用单脸和估算视场角，不驱动电机。
+如果系统使用 `python3` 或 Windows 的 `py` 命令，请相应替换 `python`。打开[模拟实验](http://127.0.0.1:8765/screen.html)，把蓝点拖出虚线圈并保持约 0.25 秒，观察屏幕转向。把蓝点移回内圈，观察减速。也可以点击「开启电脑摄像头」，用仓库内置模型测试人脸检测。模拟实验按估算视场角跟随单张人脸，不驱动电机。
 
-![网页实验台，左侧为六轴屏幕装配模型，右侧为可拖动的目标](docs/screen-demo.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screen-lab-dark.png">
+  <img src="docs/screen-lab-light.png" alt="模拟实验页，左侧显示六轴机械臂和顶置相机，右侧可拖动蓝点并调整启动偏角">
+</picture>
 
 ## 选择部署平台
 
@@ -158,7 +161,10 @@ python web/server.py
 
 初始化之前切换已保存的 HOME，即可比较四个方向分别能走多远和首先遇到的限制。预估假定关节理想跟随，未覆盖人脸转向、线缆和环境障碍。示例使用模拟反馈。
 
-![起点行程、偏角、速度和对准方式](docs/screen-start.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screen-start-dark.png">
+  <img src="docs/screen-start-light.png" alt="屏幕跟随页，展开比较所有起点，查看四向行程、首个限制和前进时的 Y 变化">
+</picture>
 
 例如下限为 −100 mm，实测 −96 mm，指令 −97 mm，控制器按较小余量 3 mm 制动。靠近边界会提前减速，所以可能还没到 −100 mm 就停住。余量只描述侧向距离。若要增加前后行程，优先选择屏幕朝向更接近基座 X 轴的起点。实测工作区在 [follow.yaml](config/follow.yaml) 的 `workspace.min` 和 `workspace.max` 定义，顺序为 X、Y、Z，单位为米。调整前核对整套装配的扫掠范围，设置在下次初始化生效。
 
@@ -191,6 +197,8 @@ python tools/run_regression.py --extended
 ```
 
 安装 Python Playwright 与 Chromium 后，运行 `python tools/check_screen_ui.py --snapshots`。测试使用模拟反馈、合成图像和项目内的浏览器检测模型，同时验证离线播放器、浅色与暗夜模式、窄屏布局和断流处理。
+
+该命令还会把「模拟实验」和「屏幕跟随」的浅色、暗夜两套截图保存到 `output/validation/readme/`。更新界面后，检查四张 PNG 并复制到 `docs/`，即可同步本页配图。
 
 ### 重新生成演示
 
